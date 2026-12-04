@@ -256,6 +256,8 @@ class PortabilityService:
             filename=filename,
             content=content,
             label_column=item.get("label_column"),
+            parse_options=source.get("parse") if isinstance(source.get("parse"), dict) else None,
+            column_roles=_column_roles(item.get("schema")),
         )
         return item["version_id"], version.id
 
@@ -301,6 +303,18 @@ class PortabilityService:
             or document.get("kind") != kind
         ):
             raise ValueError(f"This is not a supported QuaPy Lab {kind} export.")
+
+
+def _column_roles(schema: Any) -> dict[str, str] | None:
+    """Roles recorded on an exported dataset version, restored verbatim on import."""
+    if not isinstance(schema, dict):
+        return None
+    roles = {
+        column["name"]: column["role"]
+        for column in schema.get("columns", [])
+        if isinstance(column, dict) and "name" in column and "role" in column
+    }
+    return roles or None
 
 
 def _safe_name(value: str) -> str:
@@ -389,6 +403,12 @@ def main() -> None:
                     filename=path.name,
                     content=path.read_bytes(),
                     label_column=requirement.get("label_column"),
+                    parse_options=requirement.get("source", {{}}).get("parse"),
+                    column_roles={{
+                        column["name"]: column["role"]
+                        for column in requirement.get("schema", {{}}).get("columns", [])
+                        if "role" in column
+                    }},
                 )
             replacements[requirement["version_id"]] = version.id
         for node in graph["nodes"]:

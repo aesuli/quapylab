@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import csv
-import io
 import pickle
 from datetime import UTC, datetime
 from typing import Any
@@ -16,12 +14,45 @@ from quapylab.persistence.models import Dataset, DatasetVersion
 from quapylab.services.artifacts import ArtifactService
 from quapylab.services.authorization import AuthorizationError
 from quapylab.services.projects import ProjectService
+from quapylab.services.tabular import (
+    ColumnInfo,
+    ParsedTable,
+    ParseOptions,
+    detect_options,
+    infer_columns,
+    parse_table,
+    validate_roles,
+)
 
 
 class DatasetService:
     def __init__(self, artifacts: ArtifactService) -> None:
         self._projects = ProjectService()
         self._artifacts = artifacts
+
+    def analyze(
+        self,
+        session: Session,
+        *,
+        actor: ActorContext,
+        project_id: str,
+        filename: str,
+        content: bytes,
+        parse_options: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Describe an uploaded file without storing it: parsing, column types, suggested roles."""
+        self._projects._project_for_edit(session, actor, project_id)
+        options, table, columns = _analyze_content(filename, content, parse_options)
+        label, representation = validate_roles(columns)
+        return {
+            "parse": options.to_json(),
+            "columns": [column.to_json() for column in columns],
+            "row_count": len(table.rows),
+            "label_column": label,
+            "representation": representation,
+            "preview": [_row_dict(table.columns, row) for row in table.rows[:10]],
+            "class_distribution": _class_distribution(table, label),
+        }
 
     def ingest(
         self,
@@ -33,37 +64,55 @@ class DatasetService:
         filename: str,
         content: bytes,
         label_column: str | None = None,
+        parse_options: dict[str, Any] | None = None,
+        column_roles: dict[str, str] | None = None,
     ) -> DatasetVersion:
         project = self._projects._project_for_edit(session, actor, project_id)
         if not name.strip() or not filename:
             raise ValueError("Dataset name and source filename are required.")
-        delimiter = "\t" if filename.lower().endswith(".tsv") else ","
-        try:
-            text = content.decode("utf-8-sig")
-        except UnicodeDecodeError as error:
-            raise ValueError("Dataset files must be UTF-8 encoded CSV or TSV.") from error
-        reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
-        if not reader.fieldnames or any(not item or not item.strip() for item in reader.fieldnames):
-            raise ValueError("Dataset must contain a header row with non-empty column names.")
-        columns = [item.strip() for item in reader.fieldnames]
-        if len(set(columns)) != len(columns):
-            raise ValueError("Dataset column names must be unique.")
-        if label_column is not None and label_column not in columns:
-            raise ValueError("The label column does not exist in the dataset.")
-        rows = [{key: (value or "") for key, value in row.items()} for row in reader]
-        if not rows:
-            raise ValueError("Dataset must contain at least one data row.")
-        schema = {"columns": [_column(name, rows) for name in columns]}
-        classes = (
-            sorted({row[label_column] for row in rows if row[label_column]}) if label_column else []
-        )
+        options, table, columns = _analyze_content(filename, content, parse_options)
+        by_name = {column.name: column for column in columns}
+        if label_column is not None:
+            if label_column not in by_name:
+                raise ValueError("The label column does not exist in the dataset.")
+            column_roles = {**(column_roles or {}), label_column: "label"}
+        for column_name, role in (column_roles or {}).items():
+            if column_name not in by_name:
+                raise ValueError(f"Unknown column {column_name!r} in the role assignment.")
+            by_name[column_name].role = role
+        if label_column is not None:
+            for column in columns:
+                if column.role == "label" and column.name != label_column:
+                    column.role = "ignore"
+        label_column, representation = validate_roles(columns)
+        classes_by_count = _class_distribution(table, label_column)
+        if label_column is not None:
+            label_index = table.columns.index(label_column)
+            if any(row[label_index] is None for row in table.rows):
+                raise ValueError("Dataset labels must be present for every row.")
+        schema = {
+            "columns": [
+                {
+                    "name": column.name,
+                    "type": column.type,
+                    "nullable": column.nullable,
+                    "missing": column.missing,
+                    "distinct": column.distinct,
+                    "role": column.role,
+                }
+                for column in columns
+            ],
+            "representation": representation,
+        }
+        classes = sorted(classes_by_count)
+        fmt = "tsv" if options.delimiter == "	" else "csv"
         source_artifact = self._artifacts.create(
             session,
             group_id=project.group_id,
             kind="dataset-source",
-            media_type="text/tab-separated-values" if delimiter == "\t" else "text/csv",
+            media_type="text/tab-separated-values" if fmt == "tsv" else "text/csv",
             content=content,
-            serialization={"format": "tsv" if delimiter == "\t" else "csv", "filename": filename},
+            serialization={"format": fmt, "filename": filename},
         )
         dataset = Dataset(
             project_id=project.id, name=name.strip(), is_labelled=label_column is not None
@@ -73,15 +122,20 @@ class DatasetService:
         version = DatasetVersion(
             dataset_id=dataset.id,
             schema=schema,
-            row_count=len(rows),
+            row_count=len(table.rows),
             classes=classes,
             source={
                 "filename": filename,
-                "format": "tsv" if delimiter == "\t" else "csv",
+                "format": fmt,
                 "artifact_id": source_artifact.id,
+                "parse": options.to_json(),
             },
             artifact_hashes=[source_artifact.sha256],
-            ingestion_report={"preview": rows[:100], "label_column": label_column},
+            ingestion_report={
+                "preview": [_row_dict(table.columns, row) for row in table.rows[:100]],
+                "label_column": label_column,
+                "class_distribution": classes_by_count,
+            },
         )
         session.add(version)
         session.flush()
@@ -219,30 +273,31 @@ class DatasetService:
         dataset.deleted_at = datetime.now(UTC)
 
 
-def _column(name: str, rows: list[dict[str, str]]) -> dict[str, Any]:
-    values = [row[name] for row in rows if row[name] != ""]
-    kind = "string"
-    if values and all(_is_int(value) for value in values):
-        kind = "integer"
-    elif values and all(_is_number(value) for value in values):
-        kind = "number"
-    return {"name": name, "type": kind, "nullable": len(values) != len(rows)}
+def _analyze_content(
+    filename: str, content: bytes, parse_options: dict[str, Any] | None
+) -> tuple[ParseOptions, ParsedTable, list[ColumnInfo]]:
+    if not filename.lower().endswith((".csv", ".tsv", ".txt")):
+        raise ValueError("Dataset files must be CSV or TSV.")
+    options = ParseOptions.from_json(parse_options, base=detect_options(content, filename))
+    table = parse_table(content, options)
+    return options, table, infer_columns(table, options)
 
 
-def _is_int(value: str) -> bool:
-    try:
-        int(value)
-        return True
-    except ValueError:
-        return False
+def _row_dict(columns: list[str], row: list[str | None]) -> dict[str, str]:
+    values = zip(columns, row, strict=True)
+    return {name: (value if value is not None else "") for name, value in values}
 
 
-def _is_number(value: str) -> bool:
-    try:
-        float(value)
-        return True
-    except ValueError:
-        return False
+def _class_distribution(table: ParsedTable, label_column: str | None) -> dict[str, int]:
+    if label_column is None:
+        return {}
+    index = table.columns.index(label_column)
+    counts: dict[str, int] = {}
+    for row in table.rows:
+        value = row[index]
+        if value is not None:
+            counts[value] = counts.get(value, 0) + 1
+    return dict(sorted(counts.items()))
 
 
 def _normalize_options(schema: dict[str, str], options: dict[str, Any]) -> dict[str, Any]:

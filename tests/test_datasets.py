@@ -23,10 +23,17 @@ def test_csv_ingestion_exposes_an_immutable_schema_preview() -> None:
     assert response.status_code == 201
     version = response.get_json()
     assert version["row_count"] == 2
-    assert version["schema"]["columns"] == [
-        {"name": "feature", "type": "integer", "nullable": False},
-        {"name": "label", "type": "string", "nullable": False},
+    assert [
+        (column["name"], column["type"], column["nullable"], column["role"])
+        for column in version["schema"]["columns"]
+    ] == [
+        ("feature", "integer", False, "feature"),
+        ("label", "boolean", False, "label"),
     ]
+    assert version["schema"]["representation"] == "tabular"
+    assert version["classes"] == ["no", "yes"]
+    assert version["ingestion_report"]["class_distribution"] == {"no": 1, "yes": 1}
+    assert version["source"]["parse"]["delimiter"] == ","
     assert version["ingestion_report"]["preview"] == [
         {"feature": "1", "label": "yes"},
         {"feature": "2", "label": "no"},

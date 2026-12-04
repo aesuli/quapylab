@@ -6,9 +6,7 @@ documents never influence imports, file paths, or executable code.
 
 from __future__ import annotations
 
-import csv
 import html
-import io
 import json
 import math
 import pickle
@@ -771,39 +769,66 @@ def _dataset_output_artifact(session: Session, run: Run, node: NodeRun) -> Artif
 
 
 def _csv_labelled_collection(content: bytes, version: DatasetVersion, config: DatasetConfig) -> Any:
-    label_column = config.label_column or version.ingestion_report.get("label_column")
+    from quapylab.services.tabular import ParseOptions, parse_table, to_feature
+
+    schema_columns = version.schema.get("columns", [])
+    columns = [item["name"] for item in schema_columns]
+    roles = {item["name"]: item.get("role") for item in schema_columns}
+    label_column = (
+        config.label_column
+        or version.ingestion_report.get("label_column")
+        or next((name for name, role in roles.items() if role == "label"), None)
+    )
     if not isinstance(label_column, str) or not label_column:
         raise ValueError("A labelled CSV/TSV dataset requires a configured label column.")
-    filename = version.source.get("filename")
-    delimiter = "\t" if isinstance(filename, str) and filename.lower().endswith(".tsv") else ","
-    try:
-        rows = list(csv.DictReader(io.StringIO(content.decode("utf-8-sig")), delimiter=delimiter))
-    except UnicodeDecodeError as error:
-        raise ValueError("Dataset source is not valid UTF-8.") from error
-    columns = [item["name"] for item in version.schema.get("columns", [])]
     if label_column not in columns:
         raise ValueError("Dataset node label_column does not exist in the selected dataset.")
-    labels = [row.get(label_column, "") for row in rows]
-    if not rows or any(not label for label in labels):
+    stored = version.source.get("parse")
+    filename = version.source.get("filename")
+    legacy_tsv = isinstance(filename, str) and filename.lower().endswith(".tsv")
+    options = ParseOptions.from_json(
+        stored if isinstance(stored, dict) else {"delimiter": "	" if legacy_tsv else ","},
+        base=ParseOptions(),
+    )
+    table = parse_table(content, options)
+    if table.columns != columns:
+        raise ValueError("Dataset source no longer matches its recorded schema.")
+    label_index = columns.index(label_column)
+    labels = [row[label_index] for row in table.rows]
+    if any(label is None for label in labels):
         raise ValueError("Dataset labels must be present for every row.")
     try:
         import numpy as np
         from quapy.data.base import LabelledCollection
     except ImportError as error:  # pragma: no cover - supplied by the QuaPy installation
         raise RuntimeError("QuaPy and NumPy are required to materialize a CSV dataset.") from error
-    if config.representation == "text":
-        text_column = config.text_column
+    # Classes recorded at import describe the stored label column only.
+    stored_label = version.ingestion_report.get("label_column")
+    classes = version.classes if label_column == stored_label and version.classes else None
+    representation = config.representation
+    text_column = config.text_column or next(
+        (name for name, role in roles.items() if role == "text"), None
+    )
+    if representation == "text":
         if text_column not in columns or text_column == label_column:
             raise ValueError(
                 "Text datasets require a non-label text_column from the selected dataset."
             )
+        text_index = columns.index(text_column)
         return LabelledCollection(
-            np.asarray([row[text_column] for row in rows]), np.asarray(labels), classes=None
+            np.asarray([row[text_index] or "" for row in table.rows]),
+            np.asarray(labels),
+            classes=classes,
         )
-    if config.representation == "precomputed_matrix":
+    if representation == "precomputed_matrix":
         raise ValueError("CSV/TSV sources cannot be used as precomputed matrices.")
     features = list(
-        config.feature_columns or (column for column in columns if column != label_column)
+        config.feature_columns
+        or (
+            name
+            for name in columns
+            if name != label_column and (roles.get(name) in {"feature", None})
+        )
     )
     if (
         not features
@@ -811,18 +836,18 @@ def _csv_labelled_collection(content: bytes, version: DatasetVersion, config: Da
         or any(feature not in columns for feature in features)
     ):
         raise ValueError("Tabular datasets require selected non-label feature columns.")
+    indices = [columns.index(feature) for feature in features]
+    def number(cell: str | None) -> float:
+        return np.nan if cell is None else to_feature(cell, options.decimal)
+
     try:
-        matrix = [
-            [float(row[feature]) if row[feature] != "" else np.nan for feature in features]
-            for row in rows
-        ]
-    except (KeyError, TypeError, ValueError) as error:
+        matrix = [[number(row[index]) for index in indices] for row in table.rows]
+    except (TypeError, ValueError) as error:
         raise ValueError(
-            "Tabular execution supports complete numeric feature columns only."
+            "Tabular execution supports numeric feature columns only; "
+            "mark other columns as ignored or as the text column."
         ) from error
-    return LabelledCollection(
-        np.asarray(matrix), np.asarray(labels), classes=version.classes or None
-    )
+    return LabelledCollection(np.asarray(matrix), np.asarray(labels), classes=classes)
 
 
 def _load_pickle(artifacts: ArtifactService, artifact: Artifact) -> Any:

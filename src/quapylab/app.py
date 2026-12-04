@@ -492,24 +492,55 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
                         ]
                     }
                 ), 200
-            upload = request.files.get("file")
-            name = request.form.get("name", "")
-            label_column = request.form.get("label_column") or None
-            if upload is None:
-                raise ValueError("A CSV or TSV file is required.")
-            filename = upload.filename
-            if not filename or not filename.lower().endswith((".csv", ".tsv")):
-                raise ValueError("Dataset files must be CSV or TSV.")
+            upload, filename = _dataset_upload()
             version = service.ingest(
                 session,
                 actor=g.actor,
                 project_id=project_id,
-                name=name,
+                name=request.form.get("name", ""),
                 filename=filename,
                 content=upload.read(),
-                label_column=label_column,
+                label_column=request.form.get("label_column") or None,
+                parse_options=_form_json("parse"),
+                column_roles=_form_json("column_roles"),
             )
             return jsonify(dataset_version_json(version)), 201
+
+    @app.post("/api/v1/projects/<project_id>/datasets/analyze")
+    def analyze_dataset(project_id: str) -> tuple[Any, int]:
+        service: DatasetService = app.extensions["quapylab.datasets"]
+        upload, filename = _dataset_upload()
+        with database.transaction() as session:
+            report = service.analyze(
+                session,
+                actor=g.actor,
+                project_id=project_id,
+                filename=filename,
+                content=upload.read(),
+                parse_options=_form_json("parse"),
+            )
+        return jsonify(report), 200
+
+    def _dataset_upload() -> tuple[Any, str]:
+        upload = request.files.get("file")
+        if upload is None:
+            raise ValueError("A CSV or TSV file is required.")
+        filename = upload.filename
+        if not filename or not filename.lower().endswith((".csv", ".tsv", ".txt")):
+            raise ValueError("Dataset files must be CSV or TSV.")
+        return upload, filename
+
+    def _form_json(field: str) -> dict[str, Any] | None:
+        raw = request.form.get(field)
+        if not raw:
+            return None
+        try:
+            value = json.loads(raw)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"{field} must be valid JSON.") from error
+        if not isinstance(value, dict):
+            raise ValueError(f"{field} must be a JSON object.")
+        return value
 
     @app.get("/api/v1/dataset-versions/<version_id>")
     def dataset_version(version_id: str) -> tuple[Any, int]:

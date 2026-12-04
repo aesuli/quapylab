@@ -65,21 +65,50 @@ def _dataset(node):
             "test": data.test,
         }
     path = Path(__file__).resolve().parent / descriptor["expected_path"]
-    delimiter = "\\t" if source.get("format") == "tsv" else ","
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        rows = list(csv.DictReader(stream, delimiter=delimiter))
+    parse = source.get("parse") or {"delimiter": "\\t" if source.get("format") == "tsv" else ","}
+    missing = set(parse.get("missing_values", [""]))
+    decimal = parse.get("decimal", ".")
+    with path.open(encoding=parse.get("encoding", "utf-8-sig"), newline="") as stream:
+        raw = [row for row in csv.reader(stream, delimiter=parse.get("delimiter", ",")) if row]
+    has_header = parse.get("has_header", True)
+    header = [name.strip() for name in raw[0]] if has_header else [
+        f"column_{i + 1}" for i in range(len(raw[0]))
+    ]
+    rows = [
+        {key: (None if cell in missing else cell) for key, cell in zip(header, row)}
+        for row in (raw[1:] if has_header else raw)
+    ]
     config = node["config"]
-    label = config.get("label_column") or descriptor.get("label_column")
+    roles = {c["name"]: c.get("role") for c in descriptor.get("schema", {}).get("columns", [])}
+    label = (
+        config.get("label_column")
+        or descriptor.get("label_column")
+        or next((name for name, role in roles.items() if role == "label"), None)
+    )
     if not label:
         raise ValueError(f"Dataset {descriptor['name']!r} needs a label_column.")
+
+    def number(cell):
+        if cell is None:
+            return np.nan
+        lowered = cell.strip().lower()
+        if lowered in ("true", "yes", "t"):
+            return 1.0
+        if lowered in ("false", "no", "f"):
+            return 0.0
+        return float(cell.replace(decimal, ".") if decimal != "." else cell)
+
     representation = config.get("representation", "tabular")
     if representation == "text":
-        instances = np.asarray([row[config["text_column"]] for row in rows], dtype=object)
-    else:
-        features = config.get("feature_columns") or [key for key in rows[0] if key != label]
-        instances = np.asarray(
-            [[float(row[key]) if row[key] else np.nan for key in features] for row in rows]
+        text = config.get("text_column") or next(
+            name for name, role in roles.items() if role == "text"
         )
+        instances = np.asarray([row[text] or "" for row in rows], dtype=object)
+    else:
+        features = config.get("feature_columns") or [
+            key for key in header if key != label and roles.get(key, "feature") == "feature"
+        ]
+        instances = np.asarray([[number(row[key]) for key in features] for row in rows])
     labels = np.asarray([row[label] for row in rows])
     return {
         "all": LabelledCollection(instances, labels, classes=descriptor.get("classes") or None)
