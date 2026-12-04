@@ -35,7 +35,7 @@ from quapylab.services.graph_validation import GraphValidationError, validate_wo
 from quapylab.services.groups import GroupService
 from quapylab.services.portability import PortabilityService
 from quapylab.services.projects import ProjectService
-from quapylab.services.runs import RunService
+from quapylab.services.runs import DEFAULT_PAGE_SIZE, RunService
 from quapylab.services.users import UserService
 from quapylab.services.workspace import bootstrap_desktop_workspace
 from quapylab.workflow.schemas import WorkflowSpec
@@ -652,8 +652,19 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
         service: RunService = app.extensions["quapylab.runs"]
         if request.method == "GET":
             with database.transaction() as session:
-                runs = service.list_for_project(session, actor=g.actor, project_id=project_id)
-                return jsonify({"items": [run_json(item) for item in runs]}), 200
+                raw_limit = request.args.get("limit", str(DEFAULT_PAGE_SIZE))
+                if not raw_limit.isdigit():
+                    raise ValueError("limit must be a positive integer.")
+                runs, next_cursor = service.list_for_project(
+                    session,
+                    actor=g.actor,
+                    project_id=project_id,
+                    limit=int(raw_limit),
+                    cursor=request.args.get("cursor"),
+                )
+                return jsonify(
+                    {"items": [run_json(item) for item in runs], "next_cursor": next_cursor}
+                ), 200
         payload = request_json()
         revision_id = payload.get("workflow_revision_id")
         seed = payload.get("seed", 0)

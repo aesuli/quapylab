@@ -44,6 +44,7 @@ export type Run = {
   requested_at: string;
   cancelled_at: string | null;
 };
+export type RunPage = { items: Run[]; next_cursor: string | null };
 export type NodeRun = {
   id: string;
   node_id: string;

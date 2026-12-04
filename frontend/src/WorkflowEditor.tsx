@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { addEdge, Background, Connection, Controls, Edge, Node, ReactFlow, useEdgesState, useNodesState } from "@xyflow/react";
 import { Menu, MenuFile, MenuHeading, MenuItem, MenuSeparator } from "./Menu";
 import { api, datasetOutputs, headers, sortPaletteDefinitions, value, visibleProperty } from "./editorApi";
-import type { Comparison, Data, Dataset, DatasetVersion, Definition, EditorSnapshot, Graph, NativeDownloadApi, NodeRun, Revision, Run, RunStatus, Session, Source, Workflow } from "./editorTypes";
+import type { Comparison, RunPage, Data, Dataset, DatasetVersion, Definition, EditorSnapshot, Graph, NativeDownloadApi, NodeRun, Revision, Run, RunStatus, Session, Source, Workflow } from "./editorTypes";
 import { Inspector } from "./Inspector";
 import { LabNode } from "./LabNode";
 import { ComparisonPanel, RunPanel } from "./RunPanels";
@@ -27,6 +27,8 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
   const [saving, setSaving] = useState(false);
   const [run, setRun] = useState<Run | null>(null);
   const [runHistory, setRunHistory] = useState<Run[]>([]);
+  const [runCursor, setRunCursor] = useState<string | null>(null);
+  const [loadingRuns, setLoadingRuns] = useState(false);
   const [nodeRuns, setNodeRuns] = useState<NodeRun[]>([]);
   const [seed, setSeed] = useState(0);
   const [running, setRunning] = useState(false);
@@ -120,11 +122,12 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
     [definitions, setEdges, setNodes],
   );
   useEffect(() => {
-    void Promise.all([api<{ items: Definition[] }>("/api/v1/node-types"), api<{ items: Workflow[] }>(`/api/v1/projects/${projectId}/workflows`), api<{ items: Run[] }>(`/api/v1/projects/${projectId}/runs`), refreshDatasets()])
+    void Promise.all([api<{ items: Definition[] }>("/api/v1/node-types"), api<{ items: Workflow[] }>(`/api/v1/projects/${projectId}/workflows`), api<RunPage>(`/api/v1/projects/${projectId}/runs`), refreshDatasets()])
       .then(async ([types, list, runs]) => {
         setDefinitions(types.items);
         setWorkflows(list.items);
         setRunHistory(runs.items);
+        setRunCursor(runs.next_cursor);
         if (runs.items[0]) await loadRun(runs.items[0], types.items, list.items);
         else if (list.items[0]) await select(list.items[0], types.items);
       })
@@ -510,6 +513,19 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
       setRunning(false);
     }
   }
+  async function loadOlderRuns() {
+    if (!runCursor || loadingRuns) return;
+    setLoadingRuns(true);
+    try {
+      const page = await api<RunPage>(`/api/v1/projects/${projectId}/runs?cursor=${encodeURIComponent(runCursor)}`);
+      setRunHistory((current) => [...current, ...page.items.filter((item) => !current.some((known) => known.id === item.id))]);
+      setRunCursor(page.next_cursor);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not load older runs.");
+    } finally {
+      setLoadingRuns(false);
+    }
+  }
   async function cancelRun() {
     if (!run) return;
     try {
@@ -798,7 +814,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
           </div>
         </section>
       )}
-      {run && runOpen && <RunPanel run={run} history={runHistory} nodes={nodeRuns} editable={editable} choose={(selectedRun) => void loadRun(selectedRun)} cancel={() => void cancelRun()} download={(artifactId, csv) => void downloadArtifact(artifactId, csv)} viewComparison={(artifactId) => void viewComparison(artifactId)} close={() => setRunOpen(false)} />}
+      {run && runOpen && <RunPanel run={run} history={runHistory} hasMore={runCursor !== null} loadingMore={loadingRuns} loadMore={() => void loadOlderRuns()} nodes={nodeRuns} editable={editable} choose={(selectedRun) => void loadRun(selectedRun)} cancel={() => void cancelRun()} download={(artifactId, csv) => void downloadArtifact(artifactId, csv)} viewComparison={(artifactId) => void viewComparison(artifactId)} close={() => setRunOpen(false)} />}
       {comparison && <ComparisonPanel comparison={comparison} close={() => setComparison(null)} />}
       <div className="editor-body">
         <div className="canvas">

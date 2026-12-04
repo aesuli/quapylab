@@ -251,3 +251,41 @@ def test_worker_exit_reconciliation_finishes_an_escalated_cancellation() -> None
     assert client.get(f"/api/v1/runs/{run_id}").get_json()["status"] == "cancelled"
     nodes = client.get(f"/api/v1/runs/{run_id}/nodes").get_json()["items"]
     assert {node["state"] for node in nodes} == {"cancelled"}
+
+
+def test_run_history_is_paginated_newest_first_with_a_stable_cursor() -> None:
+    _, client, response = queued_run_client()
+    first = response.get_json()
+    project_id = first["project_id"]
+    for seed in range(1, 5):
+        client.post(
+            f"/api/v1/projects/{project_id}/runs",
+            json={"workflow_revision_id": first["workflow_revision_id"], "seed": seed},
+        )
+
+    seen: list[str] = []
+    cursor = None
+    pages = 0
+    for _ in range(10):  # bounded so a broken cursor fails instead of hanging
+        query = "?limit=2" + (f"&cursor={cursor}" if cursor else "")
+        page = client.get(f"/api/v1/projects/{project_id}/runs{query}").get_json()
+        assert len(page["items"]) <= 2
+        seen.extend(item["id"] for item in page["items"])
+        pages += 1
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+
+    assert pages == 3
+    assert len(seen) == len(set(seen)) == 5
+    assert seen[-1] == first["id"]  # the oldest run comes last
+
+
+def test_run_history_rejects_bad_pagination_arguments() -> None:
+    _, client, response = queued_run_client()
+    url = f"/api/v1/projects/{response.get_json()['project_id']}/runs"
+    assert client.get(f"{url}?limit=0").status_code == 400
+    assert client.get(f"{url}?limit=101").status_code == 400
+    assert client.get(f"{url}?limit=abc").status_code == 400
+    assert client.get(f"{url}?cursor=not-a-cursor").status_code == 400
+    assert client.get(url).get_json()["next_cursor"] is None

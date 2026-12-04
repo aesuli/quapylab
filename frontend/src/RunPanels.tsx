@@ -46,7 +46,7 @@ export function ComparisonPanel({ comparison, close }: { comparison: Comparison;
   );
 }
 
-export function RunPanel({ run, history, nodes, editable, choose, cancel, download, viewComparison, close }: { run: Run; history: Run[]; nodes: NodeRun[]; editable: boolean; choose: (run: Run) => void; cancel: () => void; download: (artifactId: string, csv: boolean) => void; viewComparison: (artifactId: string) => void; close: () => void }) {
+export function RunPanel({ run, history, hasMore = false, loadingMore = false, loadMore = () => {}, nodes, editable, choose, cancel, download, viewComparison, close }: { run: Run; history: Run[]; hasMore?: boolean; loadingMore?: boolean; loadMore?: () => void; nodes: NodeRun[]; editable: boolean; choose: (run: Run) => void; cancel: () => void; download: (artifactId: string, csv: boolean) => void; viewComparison: (artifactId: string) => void; close: () => void }) {
   const active = ["queued", "preparing", "running", "cancelling"].includes(run.status);
   return (
     <section className="run-panel" aria-live="polite">
@@ -68,6 +68,11 @@ export function RunPanel({ run, history, nodes, editable, choose, cancel, downlo
             ))}
           </select>
           <span className={`node-state node-state--${run.status}`}>{run.status}</span>
+          {hasMore && (
+            <button className="artifact-action" disabled={loadingMore} onClick={loadMore}>
+              {loadingMore ? "Loading…" : "Load older runs"}
+            </button>
+          )}
         </div>
         {active && editable && (
           <button className="danger" disabled={run.status === "cancelling"} onClick={cancel}>

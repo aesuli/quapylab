@@ -37,6 +37,7 @@ function panel(over: Partial<Parameters<typeof RunPanel>[0]> = {}) {
     download: vi.fn(),
     viewComparison: vi.fn(),
     close: vi.fn(),
+    loadMore: vi.fn(),
     ...over,
   };
   render(<RunPanel {...props} />);
@@ -78,6 +79,17 @@ describe("RunPanel", () => {
     const props = panel({ nodes: [node({ node_type: "comparison", node_id: "cmp" })] });
     await userEvent.click(screen.getByRole("button", { name: "View comparison" }));
     expect(props.viewComparison).toHaveBeenCalledWith("a1");
+  });
+
+  it("offers older runs only when more history exists", async () => {
+    const more = panel({ hasMore: true });
+    await userEvent.click(screen.getByRole("button", { name: "Load older runs" }));
+    expect(more.loadMore).toHaveBeenCalled();
+  });
+
+  it("hides the older-runs button on the last page", () => {
+    panel({ hasMore: false });
+    expect(screen.queryByRole("button", { name: "Load older runs" })).toBeNull();
   });
 
   it("shows run and node errors", () => {

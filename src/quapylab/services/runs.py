@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import platform
 import sys
 from datetime import UTC, datetime
@@ -19,6 +20,22 @@ from quapylab.services.projects import ProjectService
 from quapylab.workflow.schemas import WorkflowSpec
 
 RUN_ACTIVE = frozenset({"queued", "preparing", "running", "cancelling"})
+DEFAULT_PAGE_SIZE = 20
+MAX_PAGE_SIZE = 100
+
+
+def _encode_cursor(run: Run) -> str:
+    raw = f"{run.requested_at.isoformat()}|{run.id}".encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> tuple[datetime, str]:
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
+        timestamp, run_id = raw.split("|", 1)
+        return datetime.fromisoformat(timestamp), run_id
+    except (ValueError, UnicodeDecodeError) as error:
+        raise ValueError("Invalid run cursor.") from error
 
 
 class RunService:
@@ -60,6 +77,9 @@ class RunService:
             workflow_revision_id=revision.id,
             status="queued",
             seed=seed,
+            # Explicit, microsecond-precision timestamp: the server default has one-second
+            # resolution, which cannot order or page runs queued within the same second.
+            requested_at=datetime.now(UTC),
             environment={
                 "application": _environment_snapshot(),
                 "quapy_environment": dict(
@@ -112,17 +132,33 @@ class RunService:
         return run
 
     def list_for_project(
-        self, session: Session, *, actor: ActorContext, project_id: str, limit: int = 50
-    ) -> list[Run]:
+        self,
+        session: Session,
+        *,
+        actor: ActorContext,
+        project_id: str,
+        limit: int = DEFAULT_PAGE_SIZE,
+        cursor: str | None = None,
+    ) -> tuple[list[Run], str | None]:
+        """Return one newest-first page of runs and an opaque cursor for the next page."""
+        if not 1 <= limit <= MAX_PAGE_SIZE:
+            raise ValueError(f"limit must be between 1 and {MAX_PAGE_SIZE}.")
         project = self._projects.get_project(session, actor=actor, project_id=project_id)
-        return list(
+        query = select(Run).where(Run.project_id == project.id)
+        if cursor is not None:
+            requested_at, run_id = _decode_cursor(cursor)
+            query = query.where(
+                (Run.requested_at < requested_at)
+                | ((Run.requested_at == requested_at) & (Run.id < run_id))
+            )
+        rows = list(
             session.scalars(
-                select(Run)
-                .where(Run.project_id == project.id)
-                .order_by(Run.requested_at.desc(), Run.id.desc())
-                .limit(limit)
+                query.order_by(Run.requested_at.desc(), Run.id.desc()).limit(limit + 1)
             )
         )
+        page = rows[:limit]
+        next_cursor = _encode_cursor(page[-1]) if len(rows) > limit else None
+        return page, next_cursor
 
     def list_nodes(self, session: Session, *, actor: ActorContext, run_id: str) -> list[NodeRun]:
         self.get(session, actor=actor, run_id=run_id)
