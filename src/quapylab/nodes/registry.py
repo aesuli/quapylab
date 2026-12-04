@@ -281,6 +281,45 @@ def default_registry() -> NodeRegistry:
                 capabilities={"representation": "dense_tabular", "fit_scope": "train_only"},
             ),
             NodeDefinition(
+                "categorical_encoder",
+                1,
+                "Categorical encoder",
+                "preprocessing",
+                inputs=(
+                    PortDefinition("train", labelled),
+                    PortDefinition("test", labelled),
+                ),
+                outputs=(
+                    PortDefinition("train", labelled),
+                    PortDefinition("test", labelled),
+                    PortDefinition("transformer", "transformer"),
+                ),
+                config_schema={
+                    "type": "object",
+                    "properties": {
+                        "encoding": {
+                            "type": "string",
+                            "title": "Encoding",
+                            "description": "One-hot makes a 0/1 column per category; ordinal "
+                            "maps categories to integers.",
+                            "enum": ["onehot", "ordinal"],
+                            "default": "onehot",
+                        },
+                        "min_frequency": {
+                            "type": "integer",
+                            "title": "Minimum category frequency",
+                            "description": "One-hot only: categories seen fewer times in "
+                            "training are grouped as 'infrequent'.",
+                            "minimum": 1,
+                            "default": 1,
+                            "x-show-when": {"encoding": ["onehot"]},
+                        },
+                    },
+                    "additionalProperties": False,
+                },
+                capabilities={"representation": "dense_tabular", "fit_scope": "train_only"},
+            ),
+            NodeDefinition(
                 "text_vectorizer",
                 1,
                 "Text vectorizer",

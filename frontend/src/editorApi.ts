@@ -39,6 +39,7 @@ export const paletteNodeOrder = [
   "split",
   "preprocessing",
   "text_vectorizer",
+  "categorical_encoder",
   "logistic_regression",
   "random_forest",
   "acc",

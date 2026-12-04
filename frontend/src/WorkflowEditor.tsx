@@ -280,7 +280,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
       const columns = version.schema.columns;
       const label = columns.find((column) => column.role === "label")?.name;
       const text = columns.find((column) => column.role === "text")?.name;
-      const features = columns.filter((column) => column.role === "feature").map((column) => column.name);
+      const features = columns.filter((column) => column.role === "feature" || column.role === "categorical").map((column) => column.name);
       const representation = version.schema.representation ?? "tabular";
       setNodes((current) =>
         current.map((node) => {

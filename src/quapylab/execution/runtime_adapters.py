@@ -44,6 +44,7 @@ class RuntimeNodeExecutor:
             ("random_forest", 1): self._classifier_algorithm,
             ("preprocessing", 1): self._preprocessing,
             ("text_vectorizer", 1): self._text_vectorizer,
+            ("categorical_encoder", 1): self._categorical_encoder,
             ("evaluation", 1): self._evaluation,
             ("app", 1): self._app,
             ("npp", 1): self._npp,
@@ -169,6 +170,11 @@ class RuntimeNodeExecutor:
         training = self._collection_input(session, run, node, "train")
         test = self._collection_input(session, run, node, "test")
         transformer, resolved = _tabular_transformer(_config(node))
+        if _has_categorical(training.instances):
+            raise ValueError(
+                "Tabular preprocessing needs numeric features but the data has categorical "
+                "columns; add a categorical encoder first."
+            )
         if _is_text(training.instances):
             raise ValueError(
                 "Tabular preprocessing needs numeric features but the input is text; "
@@ -262,6 +268,53 @@ class RuntimeNodeExecutor:
             "text_vectorizer.completed",
             f"Fitted a {len(vectorizer.vocabulary_)}-term vocabulary on training documents only "
             "and vectorized both partitions.",
+        )
+
+    def _categorical_encoder(self, session: Session, run: Run, node: NodeRun) -> None:
+        training = self._collection_input(session, run, node, "train")
+        test = self._collection_input(session, run, node, "test")
+        if not _has_categorical(training.instances):
+            raise ValueError(
+                "The categorical encoder needs a dataset with categorical columns; mark them "
+                "with the categorical role when importing the dataset."
+            )
+        encoder, resolved = _categorical_encoder(_config(node), training.instances)
+        transformed_train = encoder.fit_transform(training.instances)
+        transformed_test = encoder.transform(test.instances)
+        from quapy.data.base import LabelledCollection
+
+        outputs = [
+            self._store_materialization(
+                session,
+                run,
+                node,
+                LabelledCollection(matrix, source.labels, classes=source.classes_),
+            )
+            for matrix, source in ((transformed_train, training), (transformed_test, test))
+        ]
+        transformer_artifact = self._artifacts.create(
+            session,
+            group_id=_run_group_id(session, run),
+            producing_run_id=run.id,
+            producing_node_run_id=node.id,
+            kind="fitted-tabular-transformer",
+            media_type=_TRANSFORMER_MEDIA_TYPE,
+            content=pickle.dumps(encoder, protocol=pickle.HIGHEST_PROTOCOL),
+            serialization={
+                "format": "pickle",
+                "trusted_producer": "workflow-runtime",
+                "resolved_config": resolved,
+                "fit_scope": "train_only",
+                "output_features": int(transformed_train.shape[1]),
+            },
+        )
+        node.output_artifact_ids = [outputs[0].id, outputs[1].id, transformer_artifact.id]
+        _log(
+            node,
+            "categorical_encoder.completed",
+            f"Encoded {len(resolved['categorical_columns'])} categorical columns into "
+            f"{transformed_train.shape[1]} numeric features (categories learned on training "
+            "data only).",
         )
 
     def _method_quantifier_specification(self, session: Session, run: Run, node: NodeRun) -> None:
@@ -885,7 +938,7 @@ def _csv_labelled_collection(content: bytes, version: DatasetVersion, config: Da
         or (
             name
             for name in columns
-            if name != label_column and (roles.get(name) in {"feature", None})
+            if name != label_column and (roles.get(name) in {"feature", "categorical", None})
         )
     )
     if (
@@ -895,17 +948,25 @@ def _csv_labelled_collection(content: bytes, version: DatasetVersion, config: Da
     ):
         raise ValueError("Tabular datasets require selected non-label feature columns.")
     indices = [columns.index(feature) for feature in features]
-    def number(cell: str | None) -> float:
+    categorical = {index for index in indices if roles.get(columns[index]) == "categorical"}
+
+    def cell_value(index: int, cell: str | None) -> Any:
+        if index in categorical:
+            return MISSING_CATEGORY if cell is None else cell.strip()
         return np.nan if cell is None else to_feature(cell, options.decimal)
 
     try:
-        matrix = [[number(row[index]) for index in indices] for row in table.rows]
+        matrix = [[cell_value(index, row[index]) for index in indices] for row in table.rows]
     except (TypeError, ValueError) as error:
         raise ValueError(
-            "Tabular execution supports numeric feature columns only; "
-            "mark other columns as ignored or as the text column."
+            "Numeric feature columns must contain numbers; mark text-valued columns as "
+            "categorical, ignored, or as the text column."
         ) from error
-    return LabelledCollection(np.asarray(matrix), np.asarray(labels), classes=classes)
+    # Categorical columns keep their string values; a categorical encoder turns them numeric.
+    dtype = object if categorical else float
+    return LabelledCollection(
+        np.asarray(matrix, dtype=dtype), np.asarray(labels), classes=classes
+    )
 
 
 def _load_pickle(artifacts: ArtifactService, artifact: Artifact) -> Any:
@@ -1396,7 +1457,20 @@ def _row_count(instances: Any) -> int:
     return int(instances.shape[0]) if hasattr(instances, "shape") else len(instances)
 
 
+MISSING_CATEGORY = "(missing)"
+
+
+def _has_categorical(instances: Any) -> bool:
+    dtype = getattr(instances, "dtype", None)
+    return bool(getattr(instances, "ndim", 0) == 2 and dtype is not None and dtype.kind == "O")
+
+
 def _require_numeric_features(collection: Any) -> None:
+    if _has_categorical(collection.instances):
+        raise ValueError(
+            "Classifiers need numeric feature vectors but the data has categorical columns; "
+            "add a categorical encoder between the split and the quantifier."
+        )
     if _is_text(collection.instances):
         raise ValueError(
             "Classifiers need numeric feature vectors but the training data is raw text; "
@@ -1412,6 +1486,48 @@ def _is_text(instances: Any) -> bool:
         and len(instances) > 0
         and isinstance(instances[0], str)
     )
+
+
+def _as_float_columns(values: Any) -> Any:
+    return values.astype(float)
+
+
+def _categorical_encoder(config: dict[str, Any], instances: Any) -> tuple[Any, dict[str, Any]]:
+    resolved: dict[str, Any] = {
+        "encoding": config.get("encoding", "onehot"),
+        "min_frequency": config.get("min_frequency", 1),
+    }
+    if set(config) - set(resolved):
+        raise ValueError("Categorical encoder config contains unsupported settings.")
+    if resolved["encoding"] not in {"onehot", "ordinal"}:
+        raise ValueError("Categorical encoder encoding is unsupported.")
+    categorical = [
+        index for index in range(instances.shape[1]) if isinstance(instances[0, index], str)
+    ]
+    numeric = [index for index in range(instances.shape[1]) if index not in categorical]
+    resolved["categorical_columns"] = categorical
+    from sklearn.compose import ColumnTransformer  # type: ignore[import-untyped]
+    from sklearn.preprocessing import (  # type: ignore[import-untyped]
+        FunctionTransformer,
+        OneHotEncoder,
+        OrdinalEncoder,
+    )
+
+    if resolved["encoding"] == "onehot":
+        encoder: Any = OneHotEncoder(
+            handle_unknown="infrequent_if_exist",
+            min_frequency=resolved["min_frequency"],
+            sparse_output=False,
+        )
+    else:
+        encoder = OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1)
+    transformer = ColumnTransformer(
+        [
+            ("categorical", encoder, categorical),
+            ("numeric", FunctionTransformer(_as_float_columns), numeric),
+        ]
+    )
+    return transformer, resolved
 
 
 def _text_vectorizer(config: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
@@ -1467,7 +1583,7 @@ def _tabular_transformer(config: dict[str, Any]) -> tuple[Any, dict[str, str]]:
     try:
         from sklearn.impute import SimpleImputer  # type: ignore[import-untyped]
         from sklearn.pipeline import Pipeline  # type: ignore[import-untyped]
-        from sklearn.preprocessing import (  # type: ignore[import-untyped]
+        from sklearn.preprocessing import (
             FunctionTransformer,
             MinMaxScaler,
             RobustScaler,

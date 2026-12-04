@@ -81,7 +81,9 @@ def text_graph(
     return {"schema_version": 1, "nodes": nodes, "edges": edges}
 
 
-def run_workflow(tmp_path: Path, graph_factory) -> tuple[Any, str, list[dict[str, Any]], str]:
+def run_workflow(
+    tmp_path: Path, graph_factory, expect_representation: str = "text"
+) -> tuple[Any, str, list[dict[str, Any]], str]:
     database_url = f"sqlite+pysqlite:///{tmp_path / 'text.sqlite3'}"
     artifact_root = tmp_path / "artifacts"
     application = create_app(
@@ -100,7 +102,7 @@ def run_workflow(tmp_path: Path, graph_factory) -> tuple[Any, str, list[dict[str
         f"/api/v1/projects/{project_id}/datasets",
         data={"name": "reviews", "file": (BytesIO(reviews_csv()), "reviews.csv")},
     ).get_json()
-    assert version["schema"]["representation"] == "text"
+    assert version["schema"]["representation"] == expect_representation
     workflow = client.post(
         f"/api/v1/projects/{project_id}/workflows",
         json={"name": "Text", "graph": graph_factory(version["id"])},

@@ -33,8 +33,9 @@ export function datasetFacts(version: DatasetVersion): string[] {
   else if (representation === "precomputed_matrix")
     facts.push(`${version.schema.sparse ? "sparse" : "dense"} matrix · ${version.schema.n_features ?? (version.schema.columns.length || "?")} features`);
   else {
-    const features = version.schema.columns.filter((column) => column.role === "feature").length;
-    facts.push(features ? `tabular · ${features} features` : "tabular");
+    const features = version.schema.columns.filter((column) => column.role === "feature" || column.role === "categorical").length;
+    const categorical = version.schema.columns.filter((column) => column.role === "categorical").length;
+    facts.push(features ? `tabular · ${features} features${categorical ? ` (${categorical} categorical)` : ""}` : "tabular");
   }
   if (version.classes?.length) facts.push(`${version.classes.length} classes`);
   if (version.schema.splits) facts.push(`split ${version.schema.splits.training_rows.toLocaleString()} / ${version.schema.splits.test_rows.toLocaleString()}`);

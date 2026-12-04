@@ -16,7 +16,7 @@ from typing import Any
 DEFAULT_MISSING_VALUES = ("", "NA", "N/A", "NaN", "nan", "null", "NULL")
 SUPPORTED_ENCODINGS = ("utf-8", "utf-8-sig", "utf-16", "latin-1", "cp1252")
 SUPPORTED_DELIMITERS = {",": "comma", ";": "semicolon", "\t": "tab", "|": "pipe"}
-ROLES = ("label", "feature", "text", "ignore")
+ROLES = ("label", "feature", "categorical", "text", "ignore")
 COLUMN_TYPES = ("integer", "number", "boolean", "string")
 _LABEL_NAMES = {"label", "labels", "class", "target", "y", "category", "sentiment", "outcome"}
 _ID_NAMES = {"id", "index", "idx", "uuid", "key", "row", "rownames"}
@@ -242,11 +242,14 @@ def suggest_roles(columns: list[ColumnInfo], row_count: int) -> str | None:
             info.role = "feature"
         else:
             average = sum(len(example) for example in info.examples) / max(1, len(info.examples))
-            info.role = "text" if average >= 40 else "ignore"
+            if average >= 40:
+                info.role = "text"
+            else:
+                info.role = "categorical" if info.distinct <= _MAX_CATEGORIES else "ignore"
     # A dataset is either numeric (tabular) or text.  Numeric columns win when both are present:
     # free-text columns are then ignored (the user can still switch to a text dataset).
     texts = [info for info in columns if info.role == "text"]
-    has_features = any(info.role == "feature" for info in columns)
+    has_features = any(info.role in {"feature", "categorical"} for info in columns)
     for info in texts:
         if has_features or info is not texts[0]:
             info.role = "ignore"
@@ -274,7 +277,7 @@ def validate_roles(columns: list[ColumnInfo]) -> tuple[str | None, str]:
     texts = [info for info in columns if info.role == "text"]
     if len(texts) > 1:
         raise ValueError("At most one column can have the text role.")
-    features = [info for info in columns if info.role == "feature"]
+    features = [info for info in columns if info.role in {"feature", "categorical"}]
     if texts and features:
         raise ValueError("A dataset is either text (one text column) or tabular (features).")
     return (labels[0] if labels else None), ("text" if texts else "tabular")

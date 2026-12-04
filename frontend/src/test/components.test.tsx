@@ -139,7 +139,7 @@ describe("ThemeSwitcher", () => {
 });
 
 describe("roleProblems", () => {
-  const col = (name: string, type: string, role: "label" | "feature" | "text" | "ignore") => ({ name, type, role });
+  const col = (name: string, type: string, role: "label" | "feature" | "categorical" | "text" | "ignore") => ({ name, type, role });
 
   it("accepts a labelled numeric dataset", () => {
     expect(roleProblems([col("x", "number", "feature"), col("y", "string", "label")])).toEqual([]);
@@ -150,6 +150,11 @@ describe("roleProblems", () => {
     expect(problems.join(" ")).toMatch(/Only one column can be the label/);
     expect(problems.join(" ")).toMatch(/either text/);
     expect(problems.join(" ")).toMatch(/“a” contains text/);
+  });
+
+  it("allows categorical string columns as features but not next to a text column", () => {
+    expect(roleProblems([col("a", "string", "categorical"), col("y", "string", "label")])).toEqual([]);
+    expect(roleProblems([col("a", "string", "categorical"), col("t", "string", "text"), col("y", "string", "label")]).join(" ")).toMatch(/either text/);
   });
 
   it("notes, without blocking, that a dataset has no label", () => {

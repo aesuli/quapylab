@@ -33,13 +33,16 @@ import quapy.method.aggregative as aggregative
 from quapy.data.base import LabelledCollection
 from quapy.model_selection import GridSearchQ
 from quapy.protocol import APP, NPP
+from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split
 from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
+from sklearn.preprocessing import (
+    FunctionTransformer, MinMaxScaler, OneHotEncoder, OrdinalEncoder, RobustScaler, StandardScaler,
+)
 
 WORKFLOW_NAME = __WORKFLOW_NAME__
 WORKFLOW = json.loads(__WORKFLOW_JSON__)
@@ -107,9 +110,19 @@ def _dataset(node):
         instances = np.asarray([row[text] or "" for row in rows], dtype=object)
     else:
         features = config.get("feature_columns") or [
-            key for key in header if key != label and roles.get(key, "feature") == "feature"
+            key for key in header if key != label and roles.get(key, "feature") in ("feature", "categorical")
         ]
-        instances = np.asarray([[number(row[key]) for key in features] for row in rows])
+        categorical = {key for key in features if roles.get(key) == "categorical"}
+        instances = np.asarray(
+            [
+                [
+                    ((row[key] or "(missing)").strip() if key in categorical else number(row[key]))
+                    for key in features
+                ]
+                for row in rows
+            ],
+            dtype=object if categorical else float,
+        )
     labels = np.asarray([row[label] for row in rows])
     return {
         "all": LabelledCollection(instances, labels, classes=descriptor.get("classes") or None)
@@ -174,6 +187,31 @@ def _vectorize(train, test, config):
         LabelledCollection(matrix_test, test.labels, classes=test.classes_),
         vectorizer,
     )
+
+
+def _encode(train, test, config):
+    categorical = [i for i in range(train.instances.shape[1]) if isinstance(train.instances[0, i], str)]
+    numeric = [i for i in range(train.instances.shape[1]) if i not in categorical]
+    if config.get("encoding", "onehot") == "onehot":
+        encoder = OneHotEncoder(
+            handle_unknown="infrequent_if_exist",
+            min_frequency=config.get("min_frequency", 1),
+            sparse_output=False,
+        )
+    else:
+        encoder = OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1)
+    transformer = ColumnTransformer(
+        [("categorical", encoder, categorical), ("numeric", FunctionTransformer(_floats), numeric)]
+    )
+    return (
+        LabelledCollection(transformer.fit_transform(train.instances), train.labels, classes=train.classes_),
+        LabelledCollection(transformer.transform(test.instances), test.labels, classes=test.classes_),
+        transformer,
+    )
+
+
+def _floats(values):
+    return values.astype(float)
 
 
 def _preprocess(train, test, config):
@@ -265,6 +303,9 @@ def run():
             outputs = {"classifier": _classifier(kind, config)}
         elif kind == "text_vectorizer":
             train, test, transformer = _vectorize(inputs["train"], inputs["test"], config)
+            outputs = {"train": train, "test": test, "transformer": transformer}
+        elif kind == "categorical_encoder":
+            train, test, transformer = _encode(inputs["train"], inputs["test"], config)
             outputs = {"train": train, "test": test, "transformer": transformer}
         elif kind == "preprocessing":
             train, test, transformer = _preprocess(inputs["train"], inputs["test"], config)

@@ -10,18 +10,18 @@ const DELIMITERS: [string, string][] = [
   ["\t", "Tab"],
   ["|", "Pipe"],
 ];
-const ROLE_LABELS: Record<ColumnRole, string> = { label: "Label", feature: "Feature", text: "Text", ignore: "Ignore" };
+const ROLE_LABELS: Record<ColumnRole, string> = { label: "Label", feature: "Numeric feature", categorical: "Categorical feature", text: "Text", ignore: "Ignore" };
 
 /** Mirrors the server-side role checks so problems show before the import is attempted. */
 export function roleProblems(columns: { name: string; type: string; role?: ColumnRole }[]): string[] {
   const problems: string[] = [];
   const labels = columns.filter((column) => column.role === "label");
   const texts = columns.filter((column) => column.role === "text");
-  const features = columns.filter((column) => column.role === "feature");
+  const features = columns.filter((column) => column.role === "feature" || column.role === "categorical");
   if (labels.length > 1) problems.push("Only one column can be the label.");
   if (texts.length > 1) problems.push("Only one column can be the text.");
   if (texts.length && features.length) problems.push("A dataset is either text (one text column) or tabular (features), not both.");
-  for (const column of features) if (column.type === "string") problems.push(`“${column.name}” contains text; mark it as text or ignore it.`);
+  for (const column of columns) if (column.role === "feature" && column.type === "string") problems.push(`“${column.name}” contains text; mark it as text or ignore it.`);
   if (!labels.length) problems.push("No label column selected: the dataset will be imported as unlabelled.");
   return problems;
 }

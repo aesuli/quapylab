@@ -111,6 +111,7 @@ def test_node_types_are_published_by_the_server() -> None:
     assert [item["type"] for item in body["items"]] == [
         "acc",
         "app",
+        "categorical_encoder",
         "comparison",
         "dataset",
         "dmy",

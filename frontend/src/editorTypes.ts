@@ -26,7 +26,7 @@ export type Definition = {
 };
 export type Workflow = { id: string; name: string; draft_revision_id: string };
 export type Dataset = { id: string; name: string; current_version_id: string | null };
-export type ColumnRole = "label" | "feature" | "text" | "ignore";
+export type ColumnRole = "label" | "feature" | "categorical" | "text" | "ignore";
 export type DatasetColumn = {
   name: string;
   type: string;
