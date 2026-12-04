@@ -93,16 +93,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         database.create_schema()
         authentication = AuthenticationService()
         with database.transaction() as session:
-            user = authentication.find_user(session, args.login_name)
-            if user is None:
+            account = authentication.find_user(session, args.login_name)
+            if account is None:
                 print(f"User {args.login_name} does not exist.")
                 return 1
             try:
-                authentication.set_password(session, user_id=user.id, new_password=args.password)
+                authentication.set_password(session, user_id=account.id, new_password=args.password)
             except ValueError as error:
                 print(error)
                 return 1
-        print(f"Password updated for {user.login_name}; existing sessions were signed out.")
+        print(f"Password updated for {account.login_name}; existing sessions were signed out.")
         return 0
     if args.command == "worker":
         if args.poll_seconds <= 0:

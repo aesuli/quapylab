@@ -54,6 +54,8 @@ class NativeDesktopBridge:
         disposition = response.headers.get("Content-Disposition", "")
         match = re.search(r'filename="?([^";]+)', disposition, flags=re.IGNORECASE)
         filename = match.group(1) if match else fallback_name
+        if self._window is None:
+            return {"saved": False, "error": "No native window is available."}
         paths = self._window.create_file_dialog(webview.SAVE_DIALOG, save_filename=filename)
         if not paths:
             return {"saved": False, "cancelled": True}

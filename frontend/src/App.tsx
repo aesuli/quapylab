@@ -1,5 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { WorkflowEditor } from "./WorkflowEditor";
+import { ThemeSwitcher } from "./theme";
+import { Menu, MenuFile, MenuItem, MenuSeparator } from "./Menu";
 
 type Role = "owner" | "administrator" | "editor" | "viewer";
 type Session = {
@@ -636,77 +638,56 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
       <header className="topbar">
         <div>
           <p className="eyebrow">Visual quantification workbench</p>
-          <h1>QuaPy Lab</h1>
+          <h1>
+            QuaPy <span>Lab</span>
+          </h1>
         </div>
-        {session.deployment_mode === "web" && (
-          <div className="topbar-actions">
-            <button className="quiet-button" onClick={() => setAccountOpen(true)}>
-              Account
-            </button>
-            <button className="quiet-button" onClick={onLogout}>
-              Sign out
-            </button>
-          </div>
-        )}
+        <div className="topbar-actions">
+          <ThemeSwitcher />
+          {session.deployment_mode === "web" && (
+            <>
+              <button className="quiet-button" onClick={() => setAccountOpen(true)}>
+                Account
+              </button>
+              <button className="quiet-button" onClick={onLogout}>
+                Sign out
+              </button>
+            </>
+          )}
+        </div>
       </header>
       <section className="workspace">
         <aside className="project-sidebar">
-          <div className="sidebar-heading">
-            <div>
-              <p className="eyebrow">{session.deployment_mode === "desktop" ? "Personal workspace" : "Workspace"}</p>
-              <h2>Projects</h2>
-            </div>
-            {canCreate && (
-              <button aria-label="Create project" onClick={() => setCreating(true)}>
-                +
-              </button>
-            )}
-          </div>
-          {canCreate && (
-            <label className="file-button project-import">
-              Import project
-              <input
-                type="file"
-                accept=".json,application/json"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void importProject(file);
-                  e.target.value = "";
-                }}
-              />
-            </label>
-          )}
           {session.deployment_mode === "web" && (
             <div className="group-selector">
-              <label>
-                Active group
-                <select value={activeId} onChange={(e) => setActiveId(e.target.value)}>
-                  {groups.map((group) => (
-                    <option key={group.id} value={group.id}>
-                      {group.name}
-                      {group.role ? ` · ${group.role}` : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {active?.type === "shared" && (
-                <button className="link-button" onClick={() => setMembersOpen(true)}>
-                  Manage members
-                </button>
-              )}
-              {active?.type === "shared" && (active.role === "owner" || active.role === "administrator") && (
-                <button className="link-button" onClick={() => void renameGroup()}>
-                  Rename group
-                </button>
-              )}
-              {active?.type === "shared" && active.role === "owner" && (
-                <button className="link-button danger-link" onClick={() => void deleteGroup()}>
-                  Delete group
-                </button>
-              )}
-              <button className="link-button" onClick={() => setGroupForm(true)}>
-                Create shared group
-              </button>
+              <div className="group-selector__row">
+                <label>
+                  <span className="eyebrow">Group</span>
+                  <select aria-label="Active group" value={activeId} onChange={(e) => setActiveId(e.target.value)}>
+                    {groups.map((group) => (
+                      <option key={group.id} value={group.id}>
+                        {group.name}
+                        {group.role ? ` · ${group.role}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <Menu label="⋯" ariaLabel="Group actions" align="end" className="menu-trigger--icon">
+                  {active?.type === "shared" && <MenuItem onSelect={() => setMembersOpen(true)}>Manage members</MenuItem>}
+                  {active?.type === "shared" && (active.role === "owner" || active.role === "administrator") && (
+                    <MenuItem onSelect={() => void renameGroup()}>Rename group…</MenuItem>
+                  )}
+                  <MenuItem onSelect={() => setGroupForm(true)}>New shared group…</MenuItem>
+                  {active?.type === "shared" && active.role === "owner" && (
+                    <>
+                      <MenuSeparator />
+                      <MenuItem danger onSelect={() => void deleteGroup()}>
+                        Delete group
+                      </MenuItem>
+                    </>
+                  )}
+                </Menu>
+              </div>
             </div>
           )}
           {groupForm && (
@@ -715,6 +696,20 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
               <button>Create</button>
             </form>
           )}
+          <div className="sidebar-heading">
+            <div>
+              <p className="eyebrow">{session.deployment_mode === "desktop" ? "Personal workspace" : active?.name || "Workspace"}</p>
+              <h2>Projects</h2>
+            </div>
+            {canCreate && (
+              <Menu label="+ New" ariaLabel="Create or import project" align="end" className="menu-trigger--primary">
+                <MenuItem onSelect={() => setCreating(true)}>New project…</MenuItem>
+                <MenuFile accept=".json,application/json" onFile={(file) => void importProject(file)}>
+                  Import project…
+                </MenuFile>
+              </Menu>
+            )}
+          </div>
           {creating && (
             <form className="new-project" onSubmit={createProject}>
               <input autoFocus aria-label="Project name" placeholder="Project name" value={projectName} onChange={(e) => setProjectName(e.target.value)} />
@@ -722,30 +717,27 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
             </form>
           )}
           {error && <Notice dismiss={() => setError(null)}>{error}</Notice>}
-          <nav aria-label="Projects">
+          <nav aria-label="Projects" className="project-list">
             {projects.length ? (
               projects.map((project) => (
-                <div className="project-entry" key={project.id}>
-                  <button className="project-row" onClick={() => setSelectedProject(project)}>
+                <div className={`project-entry${selectedProject?.id === project.id ? " is-selected" : ""}`} key={project.id}>
+                  <button className="project-row" aria-current={selectedProject?.id === project.id ? "true" : undefined} onClick={() => setSelectedProject(project)}>
                     <strong>{project.name}</strong>
                     <span>{project.description || "Untitled experiment"}</span>
                   </button>
-                  {canCreate && (
-                    <button className="project-action" aria-label={`Rename ${project.name}`} onClick={() => void renameProject(project)}>
-                      Rename
-                    </button>
-                  )}
-                  <button className="project-action" aria-label={`Export ${project.name}`} onClick={() => void exportProject(project)}>
-                    Export
-                  </button>
-                  <button className="project-action" aria-label={`Settings for ${project.name}`} onClick={() => setSettingsProject(project)}>
-                    Settings
-                  </button>
-                  {canDeleteProject && (
-                    <button className="project-action danger" aria-label={`Delete ${project.name}`} onClick={() => void deleteProject(project)}>
-                      Delete
-                    </button>
-                  )}
+                  <Menu label="⋯" ariaLabel={`Actions for ${project.name}`} align="end" className="menu-trigger--icon project-menu">
+                    {canCreate && <MenuItem onSelect={() => void renameProject(project)}>Rename…</MenuItem>}
+                    <MenuItem onSelect={() => setSettingsProject(project)}>Settings…</MenuItem>
+                    <MenuItem onSelect={() => void exportProject(project)}>Export</MenuItem>
+                    {canDeleteProject && (
+                      <>
+                        <MenuSeparator />
+                        <MenuItem danger onSelect={() => void deleteProject(project)}>
+                          Delete project
+                        </MenuItem>
+                      </>
+                    )}
+                  </Menu>
                 </div>
               ))
             ) : (

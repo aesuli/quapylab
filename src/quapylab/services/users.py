@@ -51,7 +51,9 @@ class UserService:
             password=password,
             is_system_administrator=is_system_administrator,
         )
-        self._audit(session, actor, "user.create", {"user_id": user.id, "login_name": user.login_name})
+        self._audit(
+            session, actor, "user.create", {"user_id": user.id, "login_name": user.login_name}
+        )
         return user
 
     def set_password(

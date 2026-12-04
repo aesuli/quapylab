@@ -1,3 +1,4 @@
+import { Menu, MenuFile, MenuHeading, MenuItem, MenuSeparator } from "./Menu";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addEdge, Background, Connection, Controls, Edge, Handle, Node, NodeProps, Position, ReactFlow, useEdgesState, useNodesState } from "@xyflow/react";
 
@@ -169,7 +170,7 @@ function LabNode({ data }: NodeProps<Node<Data>>) {
       <div className="lab-node__ports">
         {data.inputs.map((port) => (
           <div className="lab-node__port lab-node__port--input" key={port.name}>
-            <Handle type="target" position={Position.Left} id={port.name} className={`port ${portClass(port.data_type)}`} style={{ top: "50%", left: 10 }} />
+            <Handle type="target" position={Position.Left} id={port.name} className={`port ${portClass(port.data_type)}`} style={{ top: "50%", left: 8 }} />
             <span>
               {port.name}
               <b>{port.data_type}</b>
@@ -182,7 +183,7 @@ function LabNode({ data }: NodeProps<Node<Data>>) {
               {port.name}
               <b>{port.data_type}</b>
             </span>
-            <Handle type="source" position={Position.Right} id={port.name} className={`port ${portClass(port.data_type)}`} style={{ top: "50%", right: 10 }} />
+            <Handle type="source" position={Position.Right} id={port.name} className={`port ${portClass(port.data_type)}`} style={{ top: "50%", right: 8 }} />
           </div>
         ))}
       </div>
@@ -1023,93 +1024,98 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
   const source = sources.find((item) => item.id === sourceId);
   return (
     <section className="editor-panel">
-      <div className="editor-toolbar">
-        <select
-          value={active?.id || ""}
-          onChange={(e) => {
-            const item = workflows.find((workflow) => workflow.id === e.target.value);
-            if (item) void select(item);
-          }}
-        >
-          <option value="">New workflow</option>
-          {workflows.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-        {active && editable && (
-          <>
-            <button onClick={() => void renameWorkflow()}>Rename</button>
-            <button onClick={() => void duplicateWorkflow()}>Duplicate</button>
-            <button className="danger" onClick={() => void deleteWorkflow()}>
-              Delete workflow
-            </button>
-          </>
-        )}
-        <label className="file-button">
-          Import workflow
-          <input
-            disabled={!editable}
-            type="file"
-            accept=".json,application/json"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) void importWorkflow(file);
-              event.target.value = "";
-            }}
-          />
-        </label>
-        {active && <button onClick={() => void exportWorkflow("workflow-json")}>Export JSON</button>}
-        {active && <button onClick={() => void exportWorkflow("workflow-python")}>Export Python</button>}
-        {active && <button onClick={() => void exportWorkflow("workflow-python", true)}>Python + datasets ZIP</button>}
-        {active && <button onClick={() => void exportWorkflow("workflow-quapy-python")}>Export QuaPy Python</button>}
-        {active && <button onClick={() => void exportWorkflow("workflow-quapy-python", true)}>QuaPy Python + datasets ZIP</button>}
-        <button disabled={!editable || undoStack.length === 0} onClick={undo}>
-          Undo
-        </button>
-        <button disabled={!editable || redoStack.length === 0} onClick={redo}>
-          Redo
-        </button>
-        <button disabled={!editable || nodes.length === 0} onClick={autoLayout}>
-          Auto layout
-        </button>
-        {selectedEdgeId && editable && (
-          <button className="danger" onClick={removeSelectedEdge}>
-            Delete connector
-          </button>
-        )}
-        <span className="toolbar-separator" aria-hidden="true" />
-        <button className="add-node-button" disabled={!editable} onClick={() => setNodePaletteOpen((current) => !current)}>
-          + Add node
-        </button>
-        <label className="file-button">
-          Import CSV/TSV
-          <input
-            disabled={!editable}
-            type="file"
-            accept=".csv,.tsv"
+      <div className="editor-toolbar" role="toolbar" aria-label="Workflow">
+        <div className="toolbar-group">
+          <select
+            className="workflow-select"
+            aria-label="Workflow"
+            value={active?.id || ""}
             onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void upload(file);
+              const item = workflows.find((workflow) => workflow.id === e.target.value);
+              if (item) void select(item);
             }}
-          />
-        </label>
-        <button disabled={!editable} onClick={() => setImportOpen((current) => !current)}>
-          Import QuaPy dataset
-        </button>
-        <button onClick={() => setDatasetOpen(true)}>Datasets ({datasets.length})</button>
-        {run && !runOpen && <button onClick={() => setRunOpen(true)}>Show run history</button>}
-        <button disabled={!editable || saving || running} onClick={() => void save()}>
-          {saving && !running ? "Saving…" : "Validate & save"}
-        </button>
-        <label className="seed-field">
-          Seed
-          <input disabled={!editable || running} type="number" step="1" value={seed} onChange={(e) => setSeed(Number(e.target.value))} />
-        </label>
-        <button className="run-button" disabled={!editable || saving || running || (run !== null && ["queued", "preparing", "running", "cancelling"].includes(run.status))} onClick={() => void startRun()}>
-          {running ? "Starting…" : "Save & run"}
-        </button>
+          >
+            <option value="">New workflow</option>
+            {workflows.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+          <Menu label="⋯" ariaLabel="Workflow actions" className="menu-trigger--icon">
+            <MenuFile accept=".json,application/json" disabled={!editable} onFile={(file) => void importWorkflow(file)}>
+              Import workflow…
+            </MenuFile>
+            {active && (
+              <>
+                <MenuSeparator />
+                <MenuHeading>Export</MenuHeading>
+                <MenuItem onSelect={() => void exportWorkflow("workflow-json")}>Workflow JSON</MenuItem>
+                <MenuItem onSelect={() => void exportWorkflow("workflow-python")}>Python script</MenuItem>
+                <MenuItem onSelect={() => void exportWorkflow("workflow-python", true)}>Python script + datasets (ZIP)</MenuItem>
+                <MenuItem onSelect={() => void exportWorkflow("workflow-quapy-python")}>QuaPy Python script</MenuItem>
+                <MenuItem onSelect={() => void exportWorkflow("workflow-quapy-python", true)}>QuaPy Python script + datasets (ZIP)</MenuItem>
+              </>
+            )}
+            {active && editable && (
+              <>
+                <MenuSeparator />
+                <MenuItem onSelect={() => void renameWorkflow()}>Rename…</MenuItem>
+                <MenuItem onSelect={() => void duplicateWorkflow()}>Duplicate</MenuItem>
+                <MenuItem danger onSelect={() => void deleteWorkflow()}>
+                  Delete workflow
+                </MenuItem>
+              </>
+            )}
+          </Menu>
+        </div>
+        <span className="toolbar-separator" aria-hidden="true" />
+        <div className="toolbar-group">
+          <button className="add-node-button" disabled={!editable} onClick={() => setNodePaletteOpen((current) => !current)}>
+            + Add node
+          </button>
+          <Menu label="Data ▾" disabled={!editable && datasets.length === 0}>
+            <MenuFile accept=".csv,.tsv" disabled={!editable} onFile={(file) => void upload(file)}>
+              Import CSV/TSV…
+            </MenuFile>
+            <MenuItem disabled={!editable} onSelect={() => setImportOpen((current) => !current)}>
+              Import QuaPy dataset…
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem onSelect={() => setDatasetOpen(true)}>Manage datasets ({datasets.length})</MenuItem>
+          </Menu>
+        </div>
+        <span className="toolbar-separator" aria-hidden="true" />
+        <div className="toolbar-group toolbar-group--tight">
+          <button className="tool-button" aria-label="Undo" title="Undo" disabled={!editable || undoStack.length === 0} onClick={undo}>
+            ↶
+          </button>
+          <button className="tool-button" aria-label="Redo" title="Redo" disabled={!editable || redoStack.length === 0} onClick={redo}>
+            ↷
+          </button>
+          <button disabled={!editable || nodes.length === 0} onClick={autoLayout}>
+            Auto layout
+          </button>
+          {selectedEdgeId && editable && (
+            <button className="danger" onClick={removeSelectedEdge}>
+              Delete connector
+            </button>
+          )}
+        </div>
+        <span className="toolbar-spacer" />
+        <div className="toolbar-group toolbar-group--run">
+          {run && !runOpen && <button onClick={() => setRunOpen(true)}>Run history</button>}
+          <label className="seed-field">
+            Seed
+            <input disabled={!editable || running} type="number" step="1" value={seed} onChange={(e) => setSeed(Number(e.target.value))} />
+          </label>
+          <button disabled={!editable || saving || running} onClick={() => void save()}>
+            {saving && !running ? "Saving…" : "Validate & save"}
+          </button>
+          <button className="run-button" disabled={!editable || saving || running || (run !== null && ["queued", "preparing", "running", "cancelling"].includes(run.status))} onClick={() => void startRun()}>
+            {running ? "Starting…" : "▶ Save & run"}
+          </button>
+        </div>
       </div>
       {nodePaletteOpen && (
         <section className="node-palette">
@@ -1274,6 +1280,8 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
             nodesConnectable={editable}
             elementsSelectable={editable}
             fitView
+            fitViewOptions={{ maxZoom: 1, padding: 0.2 }}
+            maxZoom={1.5}
           >
             <Background />
             <Controls />

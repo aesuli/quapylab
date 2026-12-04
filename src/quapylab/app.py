@@ -258,9 +258,8 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
         service: UserService = app.extensions["quapylab.users"]
         with database.transaction() as session:
             if request.method == "GET":
-                return jsonify(
-                    {"items": [user_json(item) for item in service.list_users(session, actor=g.actor)]}
-                ), 200
+                users = service.list_users(session, actor=g.actor)
+                return jsonify({"items": [user_json(item) for item in users]}), 200
             payload = request_json()
             login_name = payload.get("login_name")
             display_name = payload.get("display_name", "")
@@ -289,7 +288,9 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
         if g.actor.deployment_mode != "web":
             return api_error("not_found", "Resource not found.", 404)
         with database.transaction() as session:
-            rows = session.scalars(select(User).where(User.is_active.is_(True)).order_by(User.login_name))
+            rows = session.scalars(
+                select(User).where(User.is_active.is_(True)).order_by(User.login_name)
+            )
             items = [
                 {"id": user.id, "login_name": user.login_name, "display_name": user.display_name}
                 for user in rows

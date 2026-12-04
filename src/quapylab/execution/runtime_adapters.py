@@ -1144,7 +1144,7 @@ def _encoded_hdy_labels(collection: Any) -> Any:
 
 def _encoded_hdy_collection(collection: Any) -> Any:
     try:
-        from quapy.data.base import LabelledCollection  # type: ignore[import-untyped]
+        from quapy.data.base import LabelledCollection
     except ImportError as error:  # pragma: no cover - deployment dependency failure
         raise RuntimeError("QuaPy is required to encode the HDy validation collection.") from error
     return LabelledCollection(
