@@ -109,10 +109,14 @@ def run_workflow(
     )
     assert workflow.status_code == 201, workflow.get_json()
     revision = workflow.get_json()["draft_revision_id"]
-    run_id = client.post(
+    started = client.post(
         f"/api/v1/projects/{project_id}/runs",
         json={"workflow_revision_id": revision, "seed": 3},
-    ).get_json()["id"]
+    )
+    if started.status_code != 202:
+        # Rejected before execution: the error body stands in for the node list.
+        return client, "rejected", [started.get_json()["error"]], ""
+    run_id = started.get_json()["id"]
     backend = ProcessRunBackend(database_url, artifact_root)
     try:
         backend.submit(run_id)
@@ -144,9 +148,9 @@ def test_raw_text_reaching_a_classifier_fails_with_actionable_guidance(tmp_path:
     _, status, nodes, _ = run_workflow(
         tmp_path, lambda version_id: text_graph(version_id, vectorizer=False)
     )
-    assert status == "failed"
-    failed = next(node for node in nodes if node["state"] == "failed")
-    assert "add a text vectorizer" in failed["error"]["message"]
+    assert status == "rejected"
+    assert nodes[0]["code"] == "incompatible_representation"
+    assert "add a text vectorizer" in nodes[0]["message"]
 
 
 def test_vectorizer_rejects_invalid_configuration_before_running() -> None:

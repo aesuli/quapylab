@@ -136,9 +136,8 @@ def test_categorical_data_without_an_encoder_fails_with_guidance(tmp_path: Path)
         _, status, nodes, _ = _run(tmp_path, lambda v: graph(v, encoder=False))
     finally:
         helper.reviews_csv = original
-    assert status == "failed"
-    failed = next(node for node in nodes if node["state"] == "failed")
-    assert "categorical encoder" in failed["error"]["message"]
+    assert status == "rejected"
+    assert "categorical encoder" in nodes[0]["message"]
 
 
 def test_encoder_configuration_is_validated() -> None:
@@ -183,3 +182,59 @@ def test_standalone_script_encodes_like_the_lab(tmp_path: Path) -> None:
     train, _, _ = module._encode(collection, collection, {})
     # plan (2) + region (3 + missing) one-hot columns, plus the numeric usage column.
     assert train.instances.shape[1] == 2 + 4 + 1
+
+
+def _project_with(client: Any, content: bytes, filename: str) -> dict[str, Any]:
+    group_id = str(desktop_actor().group_id)
+    project_id = client.post(f"/api/v1/groups/{group_id}/projects", json={"name": "V"}).get_json()[
+        "id"
+    ]
+    return client.post(
+        f"/api/v1/projects/{project_id}/datasets",
+        data={"name": "d", "file": (BytesIO(content), filename)},
+    ).get_json()
+
+
+def test_validation_flags_missing_encoder_before_running() -> None:
+    client = create_app({"TESTING": True}).test_client()
+    version = _project_with(client, churn_csv(), "churn.csv")
+
+    bad = client.post("/api/v1/workflows/validate", json=graph(version["id"], encoder=False))
+    assert bad.status_code == 422
+    body = bad.get_json()["error"]
+    assert body["code"] == "incompatible_representation"
+    assert "categorical encoder" in body["message"]
+    assert body["details"][0]["node_id"] == "fit"
+
+    good = client.post("/api/v1/workflows/validate", json=graph(version["id"], encoder=True))
+    assert good.status_code == 200
+
+
+def test_validation_flags_wrong_transformer_for_the_data() -> None:
+    from tests.test_text_vectorizer import reviews_csv, text_graph
+
+    client = create_app({"TESTING": True}).test_client()
+    numeric = _project_with(client, churn_csv(), "churn.csv")
+    text = _project_with(client, reviews_csv(), "reviews.csv")
+
+    vectorizer_on_tabular = text_graph(numeric["id"], vectorizer=True)
+    vectorizer_on_tabular["nodes"][0]["config"].pop("representation")
+    response = client.post("/api/v1/workflows/validate", json=vectorizer_on_tabular)
+    assert response.status_code == 422
+    assert response.get_json()["error"]["code"] == "incompatible_representation"
+
+    no_vectorizer = text_graph(text["id"], vectorizer=False)
+    response = client.post("/api/v1/workflows/validate", json=no_vectorizer)
+    assert "text vectorizer" in response.get_json()["error"]["message"]
+    assert (
+        client.post(
+            "/api/v1/workflows/validate", json=text_graph(text["id"], vectorizer=True)
+        ).status_code
+        == 200
+    )
+
+
+def test_unresolvable_datasets_are_not_guessed_about() -> None:
+    client = create_app({"TESTING": True}).test_client()
+    unselected = graph("missing-version", encoder=False)
+    assert client.post("/api/v1/workflows/validate", json=unselected).status_code == 200

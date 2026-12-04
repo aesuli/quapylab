@@ -13,9 +13,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from quapylab.domain.actor import ActorContext
-from quapylab.persistence.models import NodeRun, Run, WorkflowRevision
+from quapylab.persistence.models import (
+    Dataset,
+    DatasetVersion,
+    NodeRun,
+    Run,
+    WorkflowRevision,
+)
 from quapylab.services.authorization import AuthorizationError
-from quapylab.services.graph_validation import validate_workflow
+from quapylab.services.graph_validation import check_representations, validate_workflow
 from quapylab.services.projects import ProjectService
 from quapylab.workflow.schemas import WorkflowSpec
 
@@ -63,6 +69,11 @@ class RunService:
             raise AuthorizationError("Resource not found.")
         graph = WorkflowSpec.model_validate(revision.graph)
         compilation = validate_workflow(graph, self._registry)
+        check_representations(
+            graph,
+            compilation,
+            lambda version_id: _project_dataset_version(session, project.id, version_id),
+        )
         nodes = {node.id: node for node in graph.nodes}
         input_bindings = {
             node.id: {
@@ -353,3 +364,12 @@ def _log(node_id: str, level: str, event: str, message: str) -> dict[str, str]:
         "event": event,
         "message": message,
     }
+
+
+def _project_dataset_version(session: Session, project_id: str, version_id: str) -> Any:
+    version = session.get(DatasetVersion, version_id)
+    if version is None:
+        return None
+    dataset = session.get(Dataset, version.dataset_id)
+    ok = dataset is not None and dataset.project_id == project_id and dataset.deleted_at is None
+    return version if ok else None

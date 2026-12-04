@@ -31,7 +31,11 @@ from quapylab.services.authentication import (
 )
 from quapylab.services.authorization import AuthorizationError
 from quapylab.services.datasets import DatasetService
-from quapylab.services.graph_validation import GraphValidationError, validate_workflow
+from quapylab.services.graph_validation import (
+    GraphValidationError,
+    check_representations,
+    validate_workflow,
+)
 from quapylab.services.groups import GroupService
 from quapylab.services.portability import PortabilityService
 from quapylab.services.projects import ProjectService
@@ -140,6 +144,10 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
     @app.errorhandler(AuthorizationError)
     def authorization_error(_: AuthorizationError) -> tuple[Any, int]:
         return api_error("not_found", "Resource not found.", 404)
+
+    @app.errorhandler(GraphValidationError)
+    def invalid_graph(error: GraphValidationError) -> tuple[Any, int]:
+        return api_error(error.code, error.message, 422, error.details)
 
     @app.errorhandler(ValueError)
     def invalid_request(error: ValueError) -> tuple[Any, int]:
@@ -426,6 +434,20 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
         try:
             workflow = WorkflowSpec.model_validate(payload)
             compilation = validate_workflow(workflow, app.extensions["quapylab.node_registry"])
+            datasets: DatasetService = app.extensions["quapylab.datasets"]
+
+            def resolve(version_id: str) -> Any:
+                try:
+                    with database.transaction() as session:
+                        version = datasets.get_version(
+                            session, actor=g.actor, version_id=version_id
+                        )
+                        session.expunge(version)
+                        return version
+                except AuthorizationError:
+                    return None
+
+            check_representations(workflow, compilation, resolve)
         except GraphValidationError as error:
             return api_error(error.code, error.message, 422, error.details)
         except ValueError as error:

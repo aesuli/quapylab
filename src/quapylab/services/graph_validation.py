@@ -1,5 +1,6 @@
 """Authoritative graph validation and deterministic topological compilation."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -179,3 +180,104 @@ def validate_workflow(workflow: WorkflowSpec, registry: NodeRegistry) -> GraphCo
             [{"node_id": node_id} for node_id in cyclic],
         )
     return GraphCompilation(topological_order=order)
+
+
+# Representation kinds that flow through labelled-collection ports.
+NUMERIC, TEXT, MIXED = "numeric", "text", "mixed"
+
+# node type -> (input port, representation it requires, representation it produces)
+_TRANSFORMS: dict[str, tuple[str | None, str | None, str]] = {
+    "text_vectorizer": ("train", TEXT, NUMERIC),
+    "categorical_encoder": ("train", MIXED, NUMERIC),
+    "preprocessing": ("train", NUMERIC, NUMERIC),
+}
+_NUMERIC_CONSUMERS = {"fit_quantifier": "train", "model_selection": "train"}
+_ADVICE = {
+    TEXT: "add a text vectorizer before it",
+    MIXED: "add a categorical encoder before it",
+}
+_DESCRIPTION = {TEXT: "raw text", MIXED: "categorical columns", NUMERIC: "numeric features"}
+
+
+def _dataset_representation(config: dict[str, Any], version: Any) -> str | None:
+    if version is None:
+        return None
+    schema = version.schema or {}
+    representation = config.get("representation") or schema.get("representation") or "tabular"
+    if representation == "text":
+        return TEXT
+    if representation != "tabular":
+        return NUMERIC
+    selected = config.get("feature_columns")
+    categorical = [
+        column["name"]
+        for column in schema.get("columns", [])
+        if column.get("role") == "categorical"
+        and (not selected or column["name"] in selected)
+    ]
+    return MIXED if categorical else NUMERIC
+
+
+def check_representations(
+    workflow: WorkflowSpec,
+    compilation: GraphCompilation,
+    resolve_version: Callable[[str], Any],
+) -> None:
+    """Reject graphs that feed raw text or categorical columns where numbers are needed.
+
+    The representation of each dataset is read from its stored version; a dataset that is
+    unselected or unreachable leaves everything downstream unchecked rather than guessed.
+    """
+    nodes = {node.id: node for node in workflow.nodes}
+    incoming = {(edge.target, edge.target_port): edge for edge in workflow.edges}
+    produced: dict[str, str | None] = {}
+    problems: list[dict[str, str]] = []
+
+    def upstream(node_id: str, port: str) -> str | None:
+        edge = incoming.get((node_id, port))
+        return produced.get(edge.source) if edge else None
+
+    for node_id in compilation.topological_order:
+        node = nodes[node_id]
+        if node.type == "dataset":
+            version_id = node.config.get("dataset_version_id")
+            version = resolve_version(version_id) if isinstance(version_id, str) else None
+            produced[node_id] = _dataset_representation(node.config, version)
+        elif node.type == "split":
+            produced[node_id] = upstream(node_id, "dataset")
+        elif node.type in _TRANSFORMS:
+            port, required, output = _TRANSFORMS[node.type]
+            actual = upstream(node_id, port or "train")
+            produced[node_id] = output
+            if actual is not None and required is not None and actual != required:
+                need = f"needs {_DESCRIPTION[required]}"
+                problems.append(_problem(node_id, node.type, port or "train", actual, need))
+        elif node.type in _NUMERIC_CONSUMERS:
+            port = _NUMERIC_CONSUMERS[node.type]
+            actual = upstream(node_id, port)
+            if actual in _ADVICE:
+                need = "needs numeric features"
+                problems.append(_problem(node_id, node.type, port, actual, need))
+        else:
+            produced[node_id] = None
+    if problems:
+        first = problems[0]
+        raise GraphValidationError(
+            "incompatible_representation",
+            f"{first['message']} ({len(problems)} problem{'s' if len(problems) > 1 else ''}).",
+            problems,
+        )
+
+
+def _problem(node_id: str, node_type: str, port: str, actual: str, need: str) -> dict[str, str]:
+    advice = _ADVICE.get(actual)
+    if actual == NUMERIC:
+        hint = "use a dataset with the right column roles, or remove this node"
+    else:
+        hint = advice or "check the dataset"
+    return {
+        "node_id": node_id,
+        "port": port,
+        "message": f"{node_type.replace('_', ' ').capitalize()} {need} but receives "
+        f"{_DESCRIPTION[actual]}; {hint}",
+    }
