@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 
 export default defineConfig({
@@ -6,6 +6,12 @@ export default defineConfig({
   build: {
     outDir: '../src/quapylab/static',
     emptyOutDir: true,
+  },
+  test: {
+    environment: 'jsdom',
+    
+    setupFiles: ['./src/test/setup.ts'],
+    globals: true,
   },
   server: {
     port: 5173,
