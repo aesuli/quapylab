@@ -13,7 +13,7 @@ export function LabNode({ data }: NodeProps<Node<Data>>) {
       <div className="lab-node__ports">
         {data.inputs.map((port) => (
           <div className="lab-node__port lab-node__port--input" key={port.name}>
-            <Handle type="target" position={Position.Left} id={port.name} className={`port ${portClass(port.data_type)}`} style={{ top: "50%", left: 8 }} />
+            <Handle type="target" position={Position.Left} id={port.name} className={`port ${portClass(port.data_type)}`} style={{ top: "50%", left: -6 }} />
             <span>
               {port.name}
               <b>{port.data_type}</b>
@@ -26,7 +26,7 @@ export function LabNode({ data }: NodeProps<Node<Data>>) {
               {port.name}
               <b>{port.data_type}</b>
             </span>
-            <Handle type="source" position={Position.Right} id={port.name} className={`port ${portClass(port.data_type)}`} style={{ top: "50%", right: 8 }} />
+            <Handle type="source" position={Position.Right} id={port.name} className={`port ${portClass(port.data_type)}`} style={{ top: "50%", right: -6 }} />
           </div>
         ))}
       </div>

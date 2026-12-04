@@ -804,7 +804,6 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
         <div className="canvas">
           <ReactFlow
             nodeTypes={nodeTypes}
-            defaultEdgeOptions={{ zIndex: 10 }}
             nodes={nodes}
             edges={edges}
             onNodesChange={onNodesChange}

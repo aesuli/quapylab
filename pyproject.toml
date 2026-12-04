@@ -27,6 +27,9 @@ dev = [
   "pytest-cov>=6,<7",
   "ruff>=0.11,<1",
 ]
+e2e = [
+  "playwright>=1.49,<2",
+]
 desktop = [
   "pyinstaller>=6.12,<7",
   "pywebview>=5.4,<6",
@@ -42,8 +45,9 @@ where = ["src"]
 quapylab = ["py.typed", "static/**/*"]
 
 [tool.pytest.ini_options]
-addopts = "-ra --basetemp=.pytest-tmp"
+addopts = "-ra --basetemp=.pytest-tmp -m \"not e2e\""
 testpaths = ["tests"]
+markers = ["e2e: browser-level tests; run with `pytest -m e2e`"]
 
 [tool.ruff]
 extend-exclude = [".bootstrap", ".uv-python", ".venv"]
