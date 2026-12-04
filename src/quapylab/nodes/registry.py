@@ -281,6 +281,77 @@ def default_registry() -> NodeRegistry:
                 capabilities={"representation": "dense_tabular", "fit_scope": "train_only"},
             ),
             NodeDefinition(
+                "text_vectorizer",
+                1,
+                "Text vectorizer",
+                "preprocessing",
+                inputs=(
+                    PortDefinition("train", labelled),
+                    PortDefinition("test", labelled),
+                ),
+                outputs=(
+                    PortDefinition("train", labelled),
+                    PortDefinition("test", labelled),
+                    PortDefinition("transformer", "transformer"),
+                ),
+                config_schema={
+                    "type": "object",
+                    "properties": {
+                        "weighting": {
+                            "type": "string",
+                            "title": "Term weighting",
+                            "enum": ["tfidf", "counts", "binary"],
+                            "default": "tfidf",
+                        },
+                        "min_df": {
+                            "type": "integer",
+                            "title": "Minimum document frequency",
+                            "description": "Drop terms found in fewer training documents.",
+                            "minimum": 1,
+                            "default": 2,
+                        },
+                        "max_df": {
+                            "type": "number",
+                            "title": "Maximum document frequency",
+                            "description": "Drop terms found in a larger fraction of training "
+                            "documents (1 keeps everything).",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1,
+                            "default": 1,
+                        },
+                        "max_features": {
+                            "type": "integer",
+                            "title": "Vocabulary size limit",
+                            "description": "Keep only the most frequent terms. Empty for no limit.",
+                            "minimum": 1,
+                        },
+                        "ngram_max": {
+                            "type": "integer",
+                            "title": "Longest n-gram",
+                            "description": "1 uses single words, 2 adds word pairs, and so on.",
+                            "minimum": 1,
+                            "maximum": 3,
+                            "default": 1,
+                        },
+                        "lowercase": {"type": "boolean", "title": "Lowercase", "default": True},
+                        "strip_accents": {
+                            "type": "string",
+                            "title": "Strip accents",
+                            "enum": ["none", "unicode"],
+                            "default": "none",
+                        },
+                        "stop_words": {
+                            "type": "string",
+                            "title": "Stop words",
+                            "enum": ["none", "english"],
+                            "default": "none",
+                        },
+                    },
+                    "additionalProperties": False,
+                },
+                capabilities={"representation": "text", "fit_scope": "train_only"},
+            ),
+            NodeDefinition(
                 "evaluation",
                 1,
                 "Evaluation",

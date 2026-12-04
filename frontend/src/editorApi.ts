@@ -38,6 +38,7 @@ export const paletteNodeOrder = [
   "dataset",
   "split",
   "preprocessing",
+  "text_vectorizer",
   "logistic_regression",
   "random_forest",
   "acc",

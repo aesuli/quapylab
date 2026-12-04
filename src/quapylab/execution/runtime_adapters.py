@@ -43,6 +43,7 @@ class RuntimeNodeExecutor:
             ("logistic_regression", 1): self._classifier_algorithm,
             ("random_forest", 1): self._classifier_algorithm,
             ("preprocessing", 1): self._preprocessing,
+            ("text_vectorizer", 1): self._text_vectorizer,
             ("evaluation", 1): self._evaluation,
             ("app", 1): self._app,
             ("npp", 1): self._npp,
@@ -168,6 +169,11 @@ class RuntimeNodeExecutor:
         training = self._collection_input(session, run, node, "train")
         test = self._collection_input(session, run, node, "test")
         transformer, resolved = _tabular_transformer(_config(node))
+        if _is_text(training.instances):
+            raise ValueError(
+                "Tabular preprocessing needs numeric features but the input is text; "
+                "add a text vectorizer instead."
+            )
         try:
             transformed_train = transformer.fit_transform(training.instances)
             transformed_test = transformer.transform(test.instances)
@@ -206,6 +212,56 @@ class RuntimeNodeExecutor:
             node,
             "preprocessing.completed",
             "Fitted preprocessing on training data and transformed both partitions.",
+        )
+
+    def _text_vectorizer(self, session: Session, run: Run, node: NodeRun) -> None:
+        training = self._collection_input(session, run, node, "train")
+        test = self._collection_input(session, run, node, "test")
+        for name, collection in (("train", training), ("test", test)):
+            if not _is_text(collection.instances):
+                raise ValueError(
+                    f"The text vectorizer needs text documents but its {name} input is numeric; "
+                    "use a text dataset (a dataset with a text column)."
+                )
+        vectorizer, resolved = _text_vectorizer(_config(node))
+        try:
+            transformed_train = vectorizer.fit_transform(training.instances)
+        except ValueError as error:
+            raise ValueError(
+                f"Vectorization produced an empty vocabulary ({error}); relax the document "
+                "frequency limits."
+            ) from error
+        transformed_test = vectorizer.transform(test.instances)
+        from quapy.data.base import LabelledCollection
+
+        training_output = LabelledCollection(
+            transformed_train, training.labels, classes=training.classes_
+        )
+        test_output = LabelledCollection(transformed_test, test.labels, classes=test.classes_)
+        train_artifact = self._store_materialization(session, run, node, training_output)
+        test_artifact = self._store_materialization(session, run, node, test_output)
+        transformer_artifact = self._artifacts.create(
+            session,
+            group_id=_run_group_id(session, run),
+            producing_run_id=run.id,
+            producing_node_run_id=node.id,
+            kind="fitted-tabular-transformer",
+            media_type=_TRANSFORMER_MEDIA_TYPE,
+            content=pickle.dumps(vectorizer, protocol=pickle.HIGHEST_PROTOCOL),
+            serialization={
+                "format": "pickle",
+                "trusted_producer": "workflow-runtime",
+                "resolved_config": resolved,
+                "fit_scope": "train_only",
+                "vocabulary_size": len(vectorizer.vocabulary_),
+            },
+        )
+        node.output_artifact_ids = [train_artifact.id, test_artifact.id, transformer_artifact.id]
+        _log(
+            node,
+            "text_vectorizer.completed",
+            f"Fitted a {len(vectorizer.vocabulary_)}-term vocabulary on training documents only "
+            "and vectorized both partitions.",
         )
 
     def _method_quantifier_specification(self, session: Session, run: Run, node: NodeRun) -> None:
@@ -252,6 +308,7 @@ class RuntimeNodeExecutor:
         *,
         method: str | None = None,
     ) -> None:
+        _require_numeric_features(training)
         labels = _quantifier_training_labels(training, method)
         if len(signature(quantifier.fit).parameters) >= 2:
             quantifier.fit(training.instances, labels)
@@ -283,7 +340,7 @@ class RuntimeNodeExecutor:
             raise RuntimeError("Quantifier output does not match the dataset class cardinality.")
         _validate_prevalence(estimated, "estimated")
         _validate_prevalence(actual, "true")
-        metrics = _evaluation_metrics(actual, estimated, len(test.instances))
+        metrics = _evaluation_metrics(actual, estimated, _row_count(test.instances))
         result = {
             "schema_version": 1,
             "quantifier": self._quantifier_method_input(session, run, node),
@@ -354,7 +411,7 @@ class RuntimeNodeExecutor:
                     "sample_id": f"sample-{index:06d}",
                     "true_prevalence": actual,
                     "estimated_prevalence": estimated,
-                    "metrics": _evaluation_metrics(actual, estimated, len(instances)),
+                    "metrics": _evaluation_metrics(actual, estimated, _row_count(instances)),
                 }
             )
         if not samples:
@@ -510,6 +567,7 @@ class RuntimeNodeExecutor:
             raise_errors=config["raise_errors"],
             verbose=config["verbose"],
         )
+        _require_numeric_features(training)
         search.fit(training.instances, _quantifier_training_labels(training, method))
         model_artifact = self._artifacts.create(
             session,
@@ -1331,6 +1389,69 @@ def _model_selection_config(
         "verbose": verbose,
         "n_jobs": 1,
     }
+
+
+def _row_count(instances: Any) -> int:
+    """Number of instances; ``len`` is ambiguous for sparse matrices."""
+    return int(instances.shape[0]) if hasattr(instances, "shape") else len(instances)
+
+
+def _require_numeric_features(collection: Any) -> None:
+    if _is_text(collection.instances):
+        raise ValueError(
+            "Classifiers need numeric feature vectors but the training data is raw text; "
+            "add a text vectorizer between the split and the quantifier."
+        )
+
+
+def _is_text(instances: Any) -> bool:
+    shape = getattr(instances, "shape", None)
+    return bool(
+        shape is not None
+        and len(shape) == 1
+        and len(instances) > 0
+        and isinstance(instances[0], str)
+    )
+
+
+def _text_vectorizer(config: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+    resolved: dict[str, Any] = {
+        "weighting": config.get("weighting", "tfidf"),
+        "min_df": config.get("min_df", 2),
+        "max_df": float(config.get("max_df", 1)),
+        "max_features": config.get("max_features"),
+        "ngram_max": config.get("ngram_max", 1),
+        "lowercase": config.get("lowercase", True),
+        "strip_accents": config.get("strip_accents", "none"),
+        "stop_words": config.get("stop_words", "none"),
+    }
+    if set(config) - set(resolved):
+        raise ValueError("Text vectorizer config contains unsupported settings.")
+    if resolved["weighting"] not in {"tfidf", "counts", "binary"}:
+        raise ValueError("Text vectorizer weighting is unsupported.")
+    if resolved["strip_accents"] not in {"none", "unicode"}:
+        raise ValueError("Text vectorizer strip_accents is unsupported.")
+    if resolved["stop_words"] not in {"none", "english"}:
+        raise ValueError("Text vectorizer stop_words is unsupported.")
+    try:
+        from sklearn.feature_extraction.text import (  # type: ignore[import-untyped]
+            CountVectorizer,
+            TfidfVectorizer,
+        )
+    except ImportError as error:  # pragma: no cover - supplied by QuaPy
+        raise RuntimeError("scikit-learn is required for text vectorization.") from error
+    options = {
+        "min_df": resolved["min_df"],
+        "max_df": resolved["max_df"],
+        "max_features": resolved["max_features"],
+        "ngram_range": (1, resolved["ngram_max"]),
+        "lowercase": resolved["lowercase"],
+        "strip_accents": None if resolved["strip_accents"] == "none" else "unicode",
+        "stop_words": None if resolved["stop_words"] == "none" else "english",
+    }
+    if resolved["weighting"] == "tfidf":
+        return TfidfVectorizer(**options), resolved
+    return CountVectorizer(binary=resolved["weighting"] == "binary", **options), resolved
 
 
 def _tabular_transformer(config: dict[str, Any]) -> tuple[Any, dict[str, str]]:

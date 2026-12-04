@@ -128,6 +128,7 @@ def test_node_types_are_published_by_the_server() -> None:
         "random_forest",
         "report",
         "split",
+        "text_vectorizer",
     ]
 
     definitions = {item["type"]: item for item in body["items"]}

@@ -43,6 +43,7 @@ from quapylab.workflow.schemas import WorkflowSpec
 
 def create_app(config: Mapping[str, Any] | None = None) -> Flask:
     app = Flask(__name__, static_folder="static")
+    app.json.sort_keys = False  # preserve schema order (e.g. node settings) for the UI
     app.config.from_mapping(
         JSON_SORT_KEYS=False,
         MAX_CONTENT_LENGTH=256 * 1024 * 1024,

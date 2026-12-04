@@ -37,6 +37,7 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split
+from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 
@@ -151,6 +152,30 @@ def _classifier(kind, config):
     )
 
 
+def _vectorize(train, test, config):
+    options = dict(
+        min_df=config.get("min_df", 2),
+        max_df=float(config.get("max_df", 1)),
+        max_features=config.get("max_features"),
+        ngram_range=(1, config.get("ngram_max", 1)),
+        lowercase=config.get("lowercase", True),
+        strip_accents=None if config.get("strip_accents", "none") == "none" else "unicode",
+        stop_words=None if config.get("stop_words", "none") == "none" else "english",
+    )
+    weighting = config.get("weighting", "tfidf")
+    if weighting == "tfidf":
+        vectorizer = TfidfVectorizer(**options)
+    else:
+        vectorizer = CountVectorizer(binary=weighting == "binary", **options)
+    matrix_train = vectorizer.fit_transform(train.instances)
+    matrix_test = vectorizer.transform(test.instances)
+    return (
+        LabelledCollection(matrix_train, train.labels, classes=train.classes_),
+        LabelledCollection(matrix_test, test.labels, classes=test.classes_),
+        vectorizer,
+    )
+
+
 def _preprocess(train, test, config):
     steps = []
     imputation = config.get("imputation", "none")
@@ -238,6 +263,9 @@ def run():
             outputs = _split(inputs["dataset"], config)
         elif kind in {"logistic_regression", "random_forest"}:
             outputs = {"classifier": _classifier(kind, config)}
+        elif kind == "text_vectorizer":
+            train, test, transformer = _vectorize(inputs["train"], inputs["test"], config)
+            outputs = {"train": train, "test": test, "transformer": transformer}
         elif kind == "preprocessing":
             train, test, transformer = _preprocess(inputs["train"], inputs["test"], config)
             outputs = {"train": train, "test": test, "transformer": transformer}
