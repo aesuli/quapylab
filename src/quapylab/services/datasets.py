@@ -200,6 +200,8 @@ class DatasetService:
             "columns": _quapy_columns(train.instances),
             "splits": {"training_rows": len(train), "test_rows": len(test)},
             "representation": _quapy_representation(train.instances),
+            "n_features": _quapy_feature_count(train.instances),
+            "sparse": _is_sparse(train.instances),
         }
         materialization = self._artifacts.create(
             session,
@@ -234,6 +236,7 @@ class DatasetService:
             ingestion_report={
                 "preview": [],
                 "splits": {"training_rows": len(train), "test_rows": len(test)},
+                "class_distribution": _collection_distribution(train, test, classes),
             },
         )
         session.add(version)
@@ -339,15 +342,41 @@ def _quapy_dataset_display_name(source_id: str, dataset_name: str, options: dict
 
 
 def _quapy_columns(instances: Any) -> list[dict[str, Any]]:
-    shape = getattr(instances, "shape", None)
-    if shape is not None and len(shape) > 1:
+    """Describe the columns of a QuaPy dataset.
+
+    Text corpora have one document column.  Numeric matrices have no meaningful columns (QuaPy
+    does not name them), so none are invented: ``n_features`` in the schema carries the width.
+    """
+    if _quapy_representation(instances) == "text":
         return [
-            {"name": f"feature_{index}", "type": "number", "nullable": False}
-            for index in range(shape[1])
+            {
+                "name": "document",
+                "type": "string",
+                "nullable": False,
+                "missing": 0,
+                "role": "text",
+            }
         ]
-    return [{"name": "document", "type": "string", "nullable": False}]
+    return []
 
 
 def _quapy_representation(instances: Any) -> str:
     shape = getattr(instances, "shape", None)
     return "precomputed_matrix" if shape is not None and len(shape) > 1 else "text"
+
+
+def _quapy_feature_count(instances: Any) -> int | None:
+    shape = getattr(instances, "shape", None)
+    return int(shape[1]) if shape is not None and len(shape) > 1 else None
+
+
+def _is_sparse(instances: Any) -> bool:
+    return hasattr(instances, "tocsr")
+
+
+def _collection_distribution(train: Any, test: Any, classes: list[str]) -> dict[str, Any]:
+    """Class counts of the upstream training and test partitions, by class name."""
+    return {
+        "training": dict(zip(classes, (int(count) for count in train.counts()), strict=True)),
+        "test": dict(zip(classes, (int(count) for count in test.counts()), strict=True)),
+    }

@@ -65,6 +65,12 @@ def test_csv_to_report(page: Page, tmp_path: Path) -> None:
     csv = write_csv(tmp_path / "blobs.csv")
     page.get_by_role("button", name="Data").click()
     page.locator(".menu-item", has_text="Import CSV/TSV").locator("input").set_input_files(str(csv))
+    wizard = page.get_by_role("dialog")
+    expect(wizard).to_contain_text("300 rows")
+    # Roles are suggested from the data: numeric columns are features, "label" is the label.
+    expect(wizard.get_by_label("Role of label")).to_have_value("label")
+    expect(wizard.get_by_label("Role of x1")).to_have_value("feature")
+    wizard.get_by_role("button", name="Import dataset").click()
     expect(page.locator(".dataset-preview")).to_contain_text("300 rows imported")
 
     # Workflow construction: add nodes
@@ -82,7 +88,9 @@ def test_csv_to_report(page: Page, tmp_path: Path) -> None:
     page.locator('.react-flow__node[data-id^="dataset-"]').click()
     inspector = page.locator(".node-inspector")
     inspector.locator("select").first.select_option(index=1)
-    inspector.locator("label", has_text="label_column").locator("select").select_option("label")
+    # Representation, label and features come from the roles recorded at import.
+    label_select = inspector.locator("label", has_text="label_column").locator("select")
+    expect(label_select).to_have_value("label")
 
     # Connectors
     for count, (source_type, source_port, target_type, target_port) in enumerate(EDGES, start=1):

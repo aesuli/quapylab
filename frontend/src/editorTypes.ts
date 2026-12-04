@@ -26,13 +26,47 @@ export type Definition = {
 };
 export type Workflow = { id: string; name: string; draft_revision_id: string };
 export type Dataset = { id: string; name: string; current_version_id: string | null };
+export type ColumnRole = "label" | "feature" | "text" | "ignore";
+export type DatasetColumn = {
+  name: string;
+  type: string;
+  nullable?: boolean;
+  missing?: number;
+  distinct?: number;
+  examples?: string[];
+  role?: ColumnRole;
+};
+export type ParseOptions = {
+  encoding: string;
+  delimiter: string;
+  decimal: string;
+  has_header: boolean;
+  missing_values: string[];
+};
 export type DatasetVersion = {
   id: string;
   schema: {
-    columns: { name: string; type: string }[];
+    columns: DatasetColumn[];
+    representation?: string;
+    n_features?: number | null;
+    sparse?: boolean;
     splits?: { training_rows: number; test_rows: number };
   };
   row_count: number;
+  classes?: string[];
+  source?: { parse?: ParseOptions; provider?: string; loader?: string; dataset?: string };
+  ingestion_report?: {
+    class_distribution?: Record<string, number> | { training: Record<string, number>; test: Record<string, number> };
+  };
+};
+export type DatasetAnalysis = {
+  parse: ParseOptions;
+  columns: DatasetColumn[];
+  row_count: number;
+  label_column: string | null;
+  representation: string;
+  preview: Record<string, string>[];
+  class_distribution: Record<string, number>;
 };
 export type RunStatus = "queued" | "preparing" | "running" | "cancelling" | "cancelled" | "succeeded" | "failed" | "interrupted";
 export type Run = {

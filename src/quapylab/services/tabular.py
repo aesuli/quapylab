@@ -243,12 +243,13 @@ def suggest_roles(columns: list[ColumnInfo], row_count: int) -> str | None:
         else:
             average = sum(len(example) for example in info.examples) / max(1, len(info.examples))
             info.role = "text" if average >= 40 else "ignore"
-    # One text column makes a text dataset; mixing it with numeric features is unsupported.
+    # A dataset is either numeric (tabular) or text.  Numeric columns win when both are present:
+    # free-text columns are then ignored (the user can still switch to a text dataset).
     texts = [info for info in columns if info.role == "text"]
-    if texts:
-        for info in columns:
-            if info.role == "feature" or (info.role == "text" and info is not texts[0]):
-                info.role = "ignore"
+    has_features = any(info.role == "feature" for info in columns)
+    for info in texts:
+        if has_features or info is not texts[0]:
+            info.role = "ignore"
     return label.name if label else None
 
 

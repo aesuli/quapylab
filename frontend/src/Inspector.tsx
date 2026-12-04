@@ -1,5 +1,6 @@
 import type { Node } from "@xyflow/react";
 import { numericProperty, propertyValue, value, visibleProperty } from "./editorApi";
+import { DatasetSummary } from "./DatasetViews";
 import type { Data, Dataset, DatasetVersion, Definition, Property } from "./editorTypes";
 
 export function GenericPropertyInput({ property, current, editable, required, change }: { property: Property; current: unknown; editable: boolean; required: boolean; change: (value: unknown) => void }) {
@@ -25,6 +26,13 @@ export function GenericPropertyInput({ property, current, editable, required, ch
 }
 
 
+/** Column mapping only makes sense for the representations that have named columns. */
+function datasetFieldApplies(name: string, representation: string): boolean {
+  if (representation === "precomputed_matrix") return !["feature_columns", "label_column", "text_column"].includes(name);
+  if (representation === "text") return name !== "feature_columns";
+  return name !== "text_column";
+}
+
 export function Inspector({ node, definition, version, datasets, editable, change, remove }: { node: Node<Data>; definition: Definition; version: DatasetVersion | null; datasets: Dataset[]; editable: boolean; change: (key: string, value: unknown) => void; remove: () => void }) {
   const config = node.data.config;
   const representation = value(config.representation || "tabular");
@@ -33,10 +41,12 @@ export function Inspector({ node, definition, version, datasets, editable, chang
     <aside className="node-inspector" aria-label="Node configuration">
       <p className="eyebrow">Node settings</p>
       <h2>{definition.title}</h2>
+      {definition.type === "dataset" && version && <DatasetSummary version={version} />}
       {Object.entries(definition.config_schema.properties || {}).length ? (
         <div className="inspector-fields">
           {Object.entries(definition.config_schema.properties || {})
             .filter(([name]) => visibleProperty(definition, name, config))
+            .filter(([name]) => definition.type !== "dataset" || datasetFieldApplies(name, representation))
             .map(([name, property]) => (
               <label key={name}>
                 {property.title || name}
@@ -65,7 +75,7 @@ export function Inspector({ node, definition, version, datasets, editable, chang
                     <option value="">Select a target column</option>
                     {columns.map((column) => (
                       <option key={column.name} value={column.name}>
-                        {column.name} ({column.type})
+                        {column.name} ({column.type}){column.role ? ` · ${column.role}` : ""}
                       </option>
                     ))}
                   </select>

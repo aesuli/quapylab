@@ -3,6 +3,8 @@ import { addEdge, Background, Connection, Controls, Edge, Node, ReactFlow, useEd
 import { Menu, MenuFile, MenuHeading, MenuItem, MenuSeparator } from "./Menu";
 import { api, datasetOutputs, headers, sortPaletteDefinitions, value, visibleProperty } from "./editorApi";
 import type { Comparison, RunPage, Data, Dataset, DatasetVersion, Definition, EditorSnapshot, Graph, NativeDownloadApi, NodeRun, Revision, Run, RunStatus, Session, Source, Workflow } from "./editorTypes";
+import { DatasetImport } from "./DatasetImport";
+import { datasetFacts, DatasetSummary } from "./DatasetViews";
 import { Inspector } from "./Inspector";
 import { LabNode } from "./LabNode";
 import { ComparisonPanel, RunPanel } from "./RunPanels";
@@ -18,6 +20,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedVersion, setSelectedVersion] = useState<DatasetVersion | null>(null);
   const [preview, setPreview] = useState<DatasetVersion | null>(null);
+  const [importFile, setImportFile] = useState<File | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
   const [sourceId, setSourceId] = useState("");
   const [sourceDataset, setSourceDataset] = useState("");
@@ -151,6 +154,18 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
       .catch((reason) => setError(reason instanceof Error ? reason.message : "Could not load dataset columns."));
   }, [versionId]);
   useEffect(() => {
+    if (!datasetOpen) return;
+    for (const dataset of datasets) {
+      const id = dataset.current_version_id;
+      if (!id || datasetVersions[id] || loadingDatasetVersions.current.has(id)) continue;
+      loadingDatasetVersions.current.add(id);
+      void api<DatasetVersion>(`/api/v1/dataset-versions/${id}`)
+        .then((version) => setDatasetVersions((current) => ({ ...current, [id]: version })))
+        .catch(() => undefined)
+        .finally(() => loadingDatasetVersions.current.delete(id));
+    }
+  }, [datasetOpen, datasets, datasetVersions]);
+  useEffect(() => {
     const versionIds = nodes
       .filter((node) => node.data.nodeType === "dataset")
       .map((node) => node.data.config.dataset_version_id)
@@ -256,6 +271,32 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
         return { ...node, data: { ...node.data, config } };
       }),
     );
+    if (key === "dataset_version_id" && typeof next === "string" && next) void applyDatasetRoles(selectedId, next);
+  }
+  /** Fill a dataset node's representation and columns from the roles recorded at import. */
+  async function applyDatasetRoles(nodeId: string, versionId: string) {
+    try {
+      const version = datasetVersions[versionId] ?? (await api<DatasetVersion>(`/api/v1/dataset-versions/${versionId}`));
+      const columns = version.schema.columns;
+      const label = columns.find((column) => column.role === "label")?.name;
+      const text = columns.find((column) => column.role === "text")?.name;
+      const features = columns.filter((column) => column.role === "feature").map((column) => column.name);
+      const representation = version.schema.representation ?? "tabular";
+      setNodes((current) =>
+        current.map((node) => {
+          if (node.id !== nodeId || node.data.config.dataset_version_id !== versionId) return node;
+          const config: Record<string, unknown> = { dataset_version_id: versionId, representation };
+          if (representation !== "precomputed_matrix") {
+            if (label) config.label_column = label;
+            if (representation === "text" && text) config.text_column = text;
+            if (representation === "tabular" && features.length) config.feature_columns = features;
+          }
+          return { ...node, data: { ...node.data, config } };
+        }),
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not read the dataset's column roles.");
+    }
   }
   function add(definition: Definition) {
     remember();
@@ -372,24 +413,6 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
       await refreshDatasets();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not delete dataset.");
-    }
-  }
-  async function upload(file: File) {
-    const form = new FormData();
-    form.set("name", file.name.replace(/\.(csv|tsv)$/i, ""));
-    form.set("file", file);
-    try {
-      const response = await fetch(`/api/v1/projects/${projectId}/datasets`, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: session.csrf_token ? { "X-CSRF-Token": session.csrf_token } : {},
-        body: form,
-      });
-      if (!response.ok) throw new Error("Upload failed.");
-      setPreview(await response.json());
-      await refreshDatasets();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not ingest dataset.");
     }
   }
   async function importQuaPy() {
@@ -652,7 +675,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
             + Add node
           </button>
           <Menu label="Data ▾" disabled={!editable && datasets.length === 0}>
-            <MenuFile accept=".csv,.tsv" disabled={!editable} onFile={(file) => void upload(file)}>
+            <MenuFile accept=".csv,.tsv,.txt" disabled={!editable} onFile={(file) => setImportFile(file)}>
               Import CSV/TSV…
             </MenuFile>
             <MenuItem disabled={!editable} onSelect={() => setImportOpen((current) => !current)}>
@@ -782,7 +805,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
         <div className="dataset-preview">
           <div>
             <strong>{preview.row_count} rows imported</strong>
-            <span>{preview.schema.columns.map((column) => `${column.name} (${column.type})`).join(", ")}</span>
+            <span>{datasetFacts(preview).slice(1).join(" · ")}</span>
           </div>
           <button className="panel-close" aria-label="Dismiss dataset notification" onClick={() => setPreview(null)}>
             ×
@@ -803,7 +826,12 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
               .filter((dataset) => dataset.name.toLowerCase().includes(datasetQuery.trim().toLowerCase()))
               .map((dataset) => (
                 <div className="dataset-row" key={dataset.id}>
-                  <span>{dataset.name}</span>
+                  <div className="dataset-row__info">
+                    <strong title={dataset.name}>{dataset.name}</strong>
+                    {dataset.current_version_id && datasetVersions[dataset.current_version_id] && (
+                      <DatasetSummary version={datasetVersions[dataset.current_version_id]} />
+                    )}
+                  </div>
                   {editable && (
                     <button className="danger" onClick={() => void deleteDataset(dataset)}>
                       Delete
@@ -813,6 +841,19 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
               ))}
           </div>
         </section>
+      )}
+      {importFile && (
+        <DatasetImport
+          projectId={projectId}
+          file={importFile}
+          session={session}
+          close={() => setImportFile(null)}
+          imported={(version) => {
+            setImportFile(null);
+            setPreview(version);
+            void refreshDatasets();
+          }}
+        />
       )}
       {run && runOpen && <RunPanel run={run} history={runHistory} hasMore={runCursor !== null} loadingMore={loadingRuns} loadMore={() => void loadOlderRuns()} nodes={nodeRuns} editable={editable} choose={(selectedRun) => void loadRun(selectedRun)} cancel={() => void cancelRun()} download={(artifactId, csv) => void downloadArtifact(artifactId, csv)} viewComparison={(artifactId) => void viewComparison(artifactId)} close={() => setRunOpen(false)} />}
       {comparison && <ComparisonPanel comparison={comparison} close={() => setComparison(null)} />}

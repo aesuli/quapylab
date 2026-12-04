@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { roleProblems } from "../DatasetImport";
 import { Menu, MenuItem } from "../Menu";
 import { RunPanel } from "../RunPanels";
 import { ThemeSwitcher } from "../theme";
@@ -134,5 +135,24 @@ describe("ThemeSwitcher", () => {
     expect(window.localStorage.getItem("quapylab.theme")).toBe("dark");
     await userEvent.click(screen.getByRole("radio", { name: "System" }));
     expect(document.documentElement.dataset.theme).toBeUndefined();
+  });
+});
+
+describe("roleProblems", () => {
+  const col = (name: string, type: string, role: "label" | "feature" | "text" | "ignore") => ({ name, type, role });
+
+  it("accepts a labelled numeric dataset", () => {
+    expect(roleProblems([col("x", "number", "feature"), col("y", "string", "label")])).toEqual([]);
+  });
+
+  it("flags text mixed with features, string features and multiple labels", () => {
+    const problems = roleProblems([col("a", "string", "feature"), col("b", "string", "text"), col("c", "number", "feature"), col("d", "string", "label"), col("e", "string", "label")]);
+    expect(problems.join(" ")).toMatch(/Only one column can be the label/);
+    expect(problems.join(" ")).toMatch(/either text/);
+    expect(problems.join(" ")).toMatch(/“a” contains text/);
+  });
+
+  it("notes, without blocking, that a dataset has no label", () => {
+    expect(roleProblems([col("x", "number", "feature")])).toEqual([expect.stringMatching(/^No label/)]);
   });
 });

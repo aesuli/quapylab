@@ -208,3 +208,59 @@ def test_standalone_quapy_export_reads_the_source_with_its_stored_parse_options(
     collection = module._dataset(module.WORKFLOW["nodes"][0])["all"]
     assert collection.instances.shape == (30, 2)
     assert collection.instances[0].tolist() == [0.5, 0.25]
+
+
+def _quapy_ingest(monkeypatch, instances_train, instances_test):
+    import numpy as np
+    from quapy.data import Dataset, LabelledCollection
+
+    from quapylab.services import datasets as module
+
+    train = LabelledCollection(instances_train, np.array([0, 1] * (len(instances_train) // 2)))
+    test = LabelledCollection(instances_test, np.array([0, 1, 1, 1]))
+    monkeypatch.setattr(module, "_load_quapy", lambda *args: Dataset(train, test))
+    client, project_id = project_client()
+    response = client.post(
+        f"/api/v1/projects/{project_id}/datasets/quapy",
+        json={"source_id": "uci_binary", "dataset_name": "iris.1", "options": {}},
+    )
+    assert response.status_code == 201, response.get_json()
+    return response.get_json()
+
+
+def test_quapy_matrix_dataset_describes_width_and_splits_instead_of_inventing_columns(
+    monkeypatch,
+) -> None:
+    import numpy as np
+
+    version = _quapy_ingest(monkeypatch, np.random.rand(10, 4), np.random.rand(4, 4))
+    assert version["schema"]["columns"] == []
+    assert version["schema"]["n_features"] == 4
+    assert version["schema"]["sparse"] is False
+    assert version["schema"]["representation"] == "precomputed_matrix"
+    assert version["ingestion_report"]["class_distribution"] == {
+        "training": {"0": 5, "1": 5},
+        "test": {"0": 1, "1": 3},
+    }
+
+
+def test_quapy_text_dataset_exposes_one_document_column(monkeypatch) -> None:
+    import numpy as np
+
+    docs = np.array([f"document {i}" for i in range(10)], dtype=object)
+    version = _quapy_ingest(monkeypatch, docs, np.array(["a", "b", "c", "d"], dtype=object))
+    assert version["schema"]["representation"] == "text"
+    assert [(c["name"], c["role"]) for c in version["schema"]["columns"]] == [("document", "text")]
+    assert version["schema"]["n_features"] is None
+
+
+def test_numeric_columns_take_precedence_over_a_free_text_column_in_suggestions() -> None:
+    comment = "a comment long enough to look like free text rather than a short category"
+    rows = "\n".join(f"{i},{i * 2.5},{comment} {i},{'a' if i % 2 else 'b'}" for i in range(10))
+    _, _, columns = analyse(f"id,height,comment,klass\n{rows}\n".encode())
+    assert {column.name: column.role for column in columns} == {
+        "id": "ignore",
+        "height": "feature",
+        "comment": "ignore",
+        "klass": "label",
+    }
