@@ -260,7 +260,7 @@ def default_registry() -> NodeRegistry:
                 outputs=(
                     PortDefinition("train", labelled),
                     PortDefinition("test", labelled),
-                    PortDefinition("transformer", "transformer"),
+                    PortDefinition("preprocessor", "preprocessor"),
                 ),
                 config_schema={
                     "type": "object",
@@ -292,7 +292,7 @@ def default_registry() -> NodeRegistry:
                 outputs=(
                     PortDefinition("train", labelled),
                     PortDefinition("test", labelled),
-                    PortDefinition("transformer", "transformer"),
+                    PortDefinition("preprocessor", "preprocessor"),
                 ),
                 config_schema={
                     "type": "object",
@@ -320,6 +320,65 @@ def default_registry() -> NodeRegistry:
                 capabilities={"representation": "dense_tabular", "fit_scope": "train_only"},
             ),
             NodeDefinition(
+                "apply_preprocessor",
+                1,
+                "Apply preprocessor",
+                "preprocessing",
+                inputs=(
+                    PortDefinition("preprocessor", "preprocessor"),
+                    PortDefinition("collection", labelled),
+                ),
+                outputs=(PortDefinition("collection", labelled),),
+                capabilities={"fit_scope": "none"},
+            ),
+            NodeDefinition(
+                "load_model",
+                1,
+                "Load model",
+                "data",
+                outputs=(
+                    PortDefinition("quantifier", "fitted_quantifier"),
+                    PortDefinition("preprocessor", "preprocessor", required=False),
+                ),
+                config_schema={
+                    "type": "object",
+                    "properties": {
+                        "model_id": {
+                            "type": "string",
+                            "title": "Saved model",
+                            "description": "A model package saved by a Save model node.",
+                        }
+                    },
+                    "required": ["model_id"],
+                    "additionalProperties": False,
+                },
+            ),
+            NodeDefinition(
+                "save_model",
+                1,
+                "Save model",
+                "output",
+                inputs=(
+                    PortDefinition("quantifier", "fitted_quantifier"),
+                    PortDefinition("preprocessor_1", "preprocessor", required=False),
+                    PortDefinition("preprocessor_2", "preprocessor", required=False),
+                    PortDefinition("preprocessor_3", "preprocessor", required=False),
+                ),
+                config_schema={
+                    "type": "object",
+                    "properties": {
+                        "name": {
+                            "type": "string",
+                            "title": "Model name",
+                            "description": "Saving again under the same name creates a new "
+                            "version. Connect preprocessors in the order they were applied.",
+                        }
+                    },
+                    "required": ["name"],
+                    "additionalProperties": False,
+                },
+            ),
+            NodeDefinition(
                 "text_vectorizer",
                 1,
                 "Text vectorizer",
@@ -331,7 +390,7 @@ def default_registry() -> NodeRegistry:
                 outputs=(
                     PortDefinition("train", labelled),
                     PortDefinition("test", labelled),
-                    PortDefinition("transformer", "transformer"),
+                    PortDefinition("preprocessor", "preprocessor"),
                 ),
                 config_schema={
                     "type": "object",
@@ -504,10 +563,6 @@ def default_registry() -> NodeRegistry:
                     PortDefinition("evaluation_3", "evaluation_report", required=False),
                     PortDefinition("evaluation_4", "evaluation_report", required=False),
                 ),
-                outputs=(
-                    PortDefinition("comparison", "comparison_report"),
-                    PortDefinition("report", "report"),
-                ),
                 capabilities={"paired_samples": True, "maximum_methods": 4},
             ),
             NodeDefinition(
@@ -522,7 +577,6 @@ def default_registry() -> NodeRegistry:
                 ),
                 outputs=(
                     PortDefinition("quantifier", "fitted_quantifier"),
-                    PortDefinition("selection", "model_selection_result"),
                 ),
                 config_schema={
                     "type": "object",

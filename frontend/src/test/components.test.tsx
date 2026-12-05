@@ -5,10 +5,12 @@ import { roleProblems } from "../DatasetImport";
 import { datasetFieldApplies } from "../Inspector";
 import { useDialogs } from "../Dialogs";
 import { EMPTY_SIGNATURE, signatureOf } from "../graphFlow";
+import { describeArtifact } from "../artifacts";
 import { Menu, MenuItem } from "../Menu";
+import { ModelLibrary } from "../ModelLibrary";
 import { RunPanel } from "../RunPanels";
 import { ThemeSwitcher } from "../theme";
-import type { NodeRun, Run } from "../editorTypes";
+import type { NodeRun, Run, SavedModel } from "../editorTypes";
 
 const run = (over: Partial<Run> = {}): Run => ({
   id: "r1",
@@ -284,5 +286,52 @@ describe("signatureOf", () => {
     expect(signatureOf([node({ a: 1, b: 2 }, 0.3)], [])).toBe(base);
     expect(signatureOf([node({ a: 1, b: 3 })], [])).not.toBe(base);
     expect(signatureOf([node({ a: 1, b: 2 }, 40)], [])).not.toBe(base);
+  });
+});
+
+const savedModel = (over: Partial<SavedModel> = {}): SavedModel => ({
+  id: "m1",
+  name: "Churn ACC",
+  version: 2,
+  artifact_id: "a9",
+  producing_run_id: "r1",
+  classes: ["no", "yes"],
+  created_at: "2026-12-01T10:00:00Z",
+  manifest: { method: "acc", preprocessors: ["categorical_encoder", "preprocessing"], datasets: [{ dataset: "churn", version_id: "v1" }] },
+  ...over,
+});
+
+describe("ModelLibrary", () => {
+  it("groups versions by name and describes what each model needs", () => {
+    render(<ModelLibrary models={[savedModel(), savedModel({ id: "m0", version: 1 }), savedModel({ id: "m2", name: "Other", version: 1 })]} editable remove={vi.fn()} close={vi.fn()} />);
+    expect(screen.getByText("Saved models (3)")).toBeInTheDocument();
+    expect(screen.getAllByText("Churn ACC")).toHaveLength(1);
+    expect(screen.getAllByText(/ACC · 2 preprocessing steps · 2 classes/)).toHaveLength(3);
+    expect(screen.getAllByText("Preprocessing: categorical encoder → preprocessing")).toHaveLength(3);
+    expect(screen.getAllByText("Trained on churn")).toHaveLength(3);
+  });
+
+  it("deletes a specific version, hides deletion from viewers and filters by name", async () => {
+    const remove = vi.fn();
+    const { rerender } = render(<ModelLibrary models={[savedModel(), savedModel({ id: "m2", name: "Other", version: 1 })]} editable remove={remove} close={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Delete Churn ACC version 2" }));
+    expect(remove).toHaveBeenCalledWith(expect.objectContaining({ id: "m1" }));
+    await userEvent.type(screen.getByLabelText("Filter models"), "oth");
+    expect(screen.queryByText("Churn ACC")).toBeNull();
+    rerender(<ModelLibrary models={[savedModel()]} editable={false} remove={remove} close={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /delete/i })).toBeNull();
+  });
+
+  it("explains how to get a first model when the library is empty", () => {
+    render(<ModelLibrary models={[]} editable remove={vi.fn()} close={vi.fn()} />);
+    expect(screen.getByText(/Add a Save model node/)).toBeInTheDocument();
+  });
+});
+
+describe("describeArtifact for models and preprocessors", () => {
+  it("presents a model package as a primary result and a fitted preprocessor as plumbing", () => {
+    const pickle = (kind: string) => describeArtifact({ id: "x", kind, media_type: `application/vnd.quapylab.${kind}+pickle`, size_bytes: 10 });
+    expect(pickle("model-package")).toMatchObject({ title: "Saved model", primary: true });
+    expect(pickle("fitted-tabular-transformer")).toMatchObject({ title: "Fitted preprocessor", primary: false });
   });
 });

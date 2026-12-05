@@ -747,3 +747,6 @@ label { color: var(--text-2); }
 .modal--small .import-name { max-width: none; }
 .save-state { color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .save-state--dirty { color: var(--warning, #b45309); font-weight: 600; }
+.model-group { display: grid; gap: 6px; padding-bottom: 8px; }
+.model-group > strong { font-size: 13px; }
+.dataset-summary small { color: var(--text-3); }

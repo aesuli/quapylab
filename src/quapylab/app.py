@@ -34,9 +34,11 @@ from quapylab.services.datasets import DatasetService
 from quapylab.services.graph_validation import (
     GraphValidationError,
     check_representations,
+    check_required_settings,
     validate_workflow,
 )
 from quapylab.services.groups import GroupService
+from quapylab.services.models import ModelService
 from quapylab.services.portability import PortabilityService
 from quapylab.services.projects import ProjectService
 from quapylab.services.runs import DEFAULT_PAGE_SIZE, RunService
@@ -93,6 +95,7 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
     app.extensions["quapylab.artifact_root"] = Path(artifact_root)
     app.extensions["quapylab.artifacts"] = artifacts
     app.extensions["quapylab.datasets"] = DatasetService(artifacts)
+    app.extensions["quapylab.models"] = ModelService()
     app.extensions["quapylab.portability"] = PortabilityService(artifacts)
     if not config or "SESSION_COOKIE_SECURE" not in config:
         app.config["SESSION_COOKIE_SECURE"] = not app.config.get("TESTING", False)
@@ -433,7 +436,9 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
         payload = request_json()
         try:
             workflow = WorkflowSpec.model_validate(payload)
-            compilation = validate_workflow(workflow, app.extensions["quapylab.node_registry"])
+            registry = app.extensions["quapylab.node_registry"]
+            compilation = validate_workflow(workflow, registry)
+            check_required_settings(workflow, registry)
             datasets: DatasetService = app.extensions["quapylab.datasets"]
 
             def resolve(version_id: str) -> Any:
@@ -575,6 +580,26 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
                     service.get_version(session, actor=g.actor, version_id=version_id)
                 )
             ), 200
+
+    @app.get("/api/v1/projects/<project_id>/models")
+    def models(project_id: str) -> tuple[Any, int]:
+        service: ModelService = app.extensions["quapylab.models"]
+        with database.transaction() as session:
+            items = service.list_models(session, actor=g.actor, project_id=project_id)
+            return jsonify({"items": [model_json(item) for item in items]}), 200
+
+    @app.get("/api/v1/models/<model_id>")
+    def model(model_id: str) -> tuple[Any, int]:
+        service: ModelService = app.extensions["quapylab.models"]
+        with database.transaction() as session:
+            return jsonify(model_json(service.get(session, actor=g.actor, model_id=model_id))), 200
+
+    @app.delete("/api/v1/models/<model_id>")
+    def delete_model(model_id: str) -> tuple[Any, int]:
+        service: ModelService = app.extensions["quapylab.models"]
+        with database.transaction() as session:
+            service.delete(session, actor=g.actor, model_id=model_id)
+        return "", 204
 
     @app.delete("/api/v1/datasets/<dataset_id>")
     def delete_dataset(dataset_id: str) -> tuple[Any, int]:
@@ -1114,6 +1139,20 @@ def dataset_json(dataset: Any) -> dict[str, Any]:
         "name": dataset.name,
         "is_labelled": dataset.is_labelled,
         "current_version_id": dataset.current_version_id,
+    }
+
+
+def model_json(model: Any) -> dict[str, Any]:
+    return {
+        "id": model.id,
+        "project_id": model.project_id,
+        "name": model.name,
+        "version": model.version,
+        "artifact_id": model.artifact_id,
+        "producing_run_id": model.producing_run_id,
+        "classes": model.classes,
+        "manifest": model.manifest,
+        "created_at": model.created_at.isoformat() if model.created_at else None,
     }
 
 

@@ -303,15 +303,32 @@ def run():
             outputs = {"classifier": _classifier(kind, config)}
         elif kind == "text_vectorizer":
             train, test, transformer = _vectorize(inputs["train"], inputs["test"], config)
-            outputs = {"train": train, "test": test, "transformer": transformer}
+            outputs = {"train": train, "test": test, "preprocessor": transformer}
         elif kind == "categorical_encoder":
             train, test, transformer = _encode(inputs["train"], inputs["test"], config)
-            outputs = {"train": train, "test": test, "transformer": transformer}
+            outputs = {"train": train, "test": test, "preprocessor": transformer}
         elif kind == "preprocessing":
             train, test, transformer = _preprocess(inputs["train"], inputs["test"], config)
-            outputs = {"train": train, "test": test, "transformer": transformer}
+            outputs = {"train": train, "test": test, "preprocessor": transformer}
         elif kind in {"acc", "pcc", "pacc", "emq", "hdy", "dmy"}:
             outputs = {"quantifier": (kind, inputs["classifier"], config)}
+        elif kind == "apply_preprocessor":
+            collection = inputs["collection"]
+            outputs = {
+                "collection": LabelledCollection(
+                    inputs["preprocessor"].transform(collection.instances),
+                    collection.labels,
+                    classes=collection.classes_,
+                )
+            }
+        elif kind == "save_model":
+            # Saved models live in the Lab's library; the script just keeps its own results.
+            outputs = {}
+        elif kind == "load_model":
+            raise ValueError(
+                "This workflow loads a saved model from the Lab's library, which a standalone "
+                "script cannot reach; export the workflow that trains the model instead."
+            )
         elif kind == "fit_quantifier":
             method, classifier, options = inputs["quantifier"]
             model = _fit(_quantifier(method, classifier, options), inputs["train"], method)
@@ -334,7 +351,7 @@ def run():
             parameter = "classifier__C" if isinstance(classifier, LogisticRegression) else "classifier__n_estimators"
             search = GridSearchQ(model, {parameter: config.get("classifier_values", [0.1, 1.0, 10.0])}, inputs["validation_protocol"], error=config.get("error", "mae"), refit=config.get("refit", True), timeout=config.get("timeout", -1), n_jobs=1, raise_errors=config.get("raise_errors", False), verbose=config.get("verbose", False))
             search.fit(inputs["train"])
-            outputs = {"quantifier": search.best_model_, "selection": {"best_score": float(search.best_score_)}}
+            outputs = {"quantifier": search.best_model_}
         elif kind == "report":
             outputs = {}
             results[node_id] = inputs["evaluation"]

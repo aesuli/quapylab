@@ -37,6 +37,24 @@ class Database:
                         f"CREATE INDEX IF NOT EXISTS ix_{table}_deleted_at ON {table} (deleted_at)"
                     )
                 )
+            # The model library reuses the formerly unused ``models`` table.
+            model_columns = {column["name"] for column in inspector.get_columns("models")}
+            for column, definition in (
+                ("version", "INTEGER NOT NULL DEFAULT 1"),
+                ("manifest", "JSON NOT NULL DEFAULT '{}'"),
+                ("deleted_at", "TIMESTAMP"),
+            ):
+                if column not in model_columns:
+                    connection.execute(text(f"ALTER TABLE models ADD COLUMN {column} {definition}"))
+            connection.execute(
+                text("CREATE INDEX IF NOT EXISTS ix_models_deleted_at ON models (deleted_at)")
+            )
+            connection.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_model_version "
+                    "ON models (project_id, name, version)"
+                )
+            )
 
     @contextmanager
     def transaction(self) -> Iterator[Session]:

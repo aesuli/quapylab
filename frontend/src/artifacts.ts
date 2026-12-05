@@ -20,11 +20,12 @@ const TITLES: Record<string, string> = {
   "classifier-spec": "Classifier specification",
   "dataset-split": "Dataset split",
   "quapy-materialization": "Dataset (QuaPy format)",
-  "fitted-tabular-transformer": "Fitted transformer",
+  "fitted-tabular-transformer": "Fitted preprocessor",
+  "model-package": "Saved model",
   "quapy-quantifier": "Fitted quantifier",
   "quantification-protocol": "Sampling protocol",
 };
-const PRIMARY = new Set(["evaluation-result", "evaluation-report", "evaluation-comparison", "comparison-report", "model-selection-result"]);
+const PRIMARY = new Set(["evaluation-result", "evaluation-report", "evaluation-comparison", "comparison-report", "model-selection-result", "model-package"]);
 const CSV_EXPORT = new Set(["evaluation-result", "evaluation-comparison"]);
 
 export function formatSize(bytes: number): string {

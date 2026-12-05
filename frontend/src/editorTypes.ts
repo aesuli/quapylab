@@ -79,6 +79,16 @@ export type Run = {
   cancelled_at: string | null;
 };
 export type RunPage = { items: Run[]; next_cursor: string | null };
+export type SavedModel = {
+  id: string;
+  name: string;
+  version: number;
+  artifact_id: string;
+  producing_run_id: string;
+  classes: string[];
+  created_at: string | null;
+  manifest: { method?: string; preprocessors?: string[]; datasets?: { dataset: string | null; version_id: string }[]; libraries?: Record<string, string | null> };
+};
 export type ArtifactSummary = { id: string; kind: string; media_type: string; size_bytes: number };
 export type NodeRun = {
   id: string;

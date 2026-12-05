@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { addEdge, Background, Connection, Controls, Edge, Node, ReactFlow, useEdgesState, useNodesState } from "@xyflow/react";
 import { Menu, MenuFile, MenuHeading, MenuItem, MenuSeparator } from "./Menu";
 import { api, datasetOutputs, headers, sortPaletteDefinitions, value, visibleProperty } from "./editorApi";
-import type { Comparison, RunPage, Data, Dataset, DatasetVersion, Definition, EditorSnapshot, Graph, NativeDownloadApi, NodeRun, Revision, Run, RunStatus, Session, Source, Workflow } from "./editorTypes";
+import type { Comparison, RunPage, Data, Dataset, DatasetVersion, Definition, EditorSnapshot, Graph, NativeDownloadApi, NodeRun, Revision, Run, RunStatus, SavedModel, Session, Source, Workflow } from "./editorTypes";
 import { DatasetImport } from "./DatasetImport";
 import { useDialogs } from "./Dialogs";
 import { EMPTY_SIGNATURE, graphToFlow, signatureOf } from "./graphFlow";
 import { datasetFacts, DatasetSummary } from "./DatasetViews";
 import { Inspector } from "./Inspector";
+import { ModelLibrary } from "./ModelLibrary";
 import { LabNode } from "./LabNode";
 import { ComparisonPanel, RunPanel } from "./RunPanels";
 
@@ -38,6 +39,8 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
   const [seed, setSeed] = useState(0);
   const [running, setRunning] = useState(false);
   const [datasetOpen, setDatasetOpen] = useState(false);
+  const [models, setModels] = useState<SavedModel[]>([]);
+  const [modelsOpen, setModelsOpen] = useState(false);
   const [datasetQuery, setDatasetQuery] = useState("");
   const [runOpen, setRunOpen] = useState(true);
   const [nodePaletteOpen, setNodePaletteOpen] = useState(false);
@@ -55,6 +58,9 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
   const definitionFor = useCallback((node: Node<Data>) => definitions.find((item) => item.type === node.data.nodeType), [definitions]);
   const refreshDatasets = useCallback(async () => {
     setDatasets((await api<{ items: Dataset[] }>(`/api/v1/projects/${projectId}/datasets`)).items);
+  }, [projectId]);
+  const refreshModels = useCallback(async () => {
+    setModels((await api<{ items: SavedModel[] }>(`/api/v1/projects/${projectId}/models`)).items);
   }, [projectId]);
   const loadRun = useCallback(
     async (selectedRun: Run, availableDefinitions = definitions, availableWorkflows = workflows) => {
@@ -94,12 +100,13 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
         else if (list.items[0]) await select(list.items[0], types.items);
       })
       .catch((reason) => setError(reason instanceof Error ? reason.message : "Could not load workspace."));
+    void refreshModels().catch(() => undefined);
     void api<{ items: Source[] }>("/api/v1/dataset-sources/quapy").then((result) => {
       setSources(result.items);
       setSourceId(result.items[0]?.id || "");
       setSourceDataset(result.items[0]?.datasets[0] || "");
     });
-  }, [projectId, refreshDatasets]);
+  }, [projectId, refreshDatasets, refreshModels]);
   const selected = nodes.find((node) => node.id === selectedId) || null;
   const selectedDefinition = selected ? definitionFor(selected) : undefined;
   const versionId = selected?.data.nodeType === "dataset" ? selected.data.config.dataset_version_id : undefined;
@@ -170,6 +177,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
         if (!stopped) {
           setRun(nextRun);
           setNodeRuns(nextNodes.items);
+          if (nextRun.status === "succeeded") void refreshModels().catch(() => undefined);
           setRunHistory((current) => current.map((item) => (item.id === nextRun.id ? nextRun : item)));
         }
       } catch (reason) {
@@ -385,6 +393,16 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
       await select(imported);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not import workflow.");
+    }
+  }
+  async function deleteModel(model: SavedModel) {
+    const message = `Delete ${model.name} version ${model.version}? Workflows that load it will stop working; runs that already used it keep their results.`;
+    if (!(await askConfirm("Delete saved model", message, "Delete", true))) return;
+    try {
+      await api<void>(`/api/v1/models/${model.id}`, { method: "DELETE", headers: headers(session) });
+      await refreshModels();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not delete model.");
     }
   }
   async function deleteDataset(dataset: Dataset) {
@@ -701,7 +719,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
           <button className="add-node-button" disabled={!editable} onClick={() => setNodePaletteOpen((current) => !current)}>
             + Add node
           </button>
-          <Menu label="Data ▾" disabled={!editable && datasets.length === 0}>
+          <Menu label="Library ▾" disabled={!editable && datasets.length === 0}>
             <MenuFile accept=".csv,.tsv,.txt" disabled={!editable} onFile={(file) => setImportFile(file)}>
               Import CSV/TSV…
             </MenuFile>
@@ -710,6 +728,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
             </MenuItem>
             <MenuSeparator />
             <MenuItem onSelect={() => setDatasetOpen(true)}>Manage datasets ({datasets.length})</MenuItem>
+            <MenuItem onSelect={() => setModelsOpen(true)}>Saved models ({models.length})</MenuItem>
           </Menu>
         </div>
         <span className="toolbar-separator" aria-hidden="true" />
@@ -874,6 +893,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
           </div>
         </section>
       )}
+      {modelsOpen && <ModelLibrary models={models} editable={editable} remove={(model) => void deleteModel(model)} close={() => setModelsOpen(false)} />}
       {importFile && (
         <DatasetImport
           projectId={projectId}
@@ -937,7 +957,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
           </ReactFlow>
         </div>
         {selected && selectedDefinition ? (
-          <Inspector node={selected} definition={selectedDefinition} version={selectedVersion} datasets={datasets} editable={editable} change={update} remove={removeSelectedNode} />
+          <Inspector node={selected} definition={selectedDefinition} version={selectedVersion} datasets={datasets} models={models} editable={editable} change={update} remove={removeSelectedNode} />
         ) : (
           <aside className="node-inspector">
             <p className="muted">Select a node to configure it. Select a connector to delete it from the toolbar.</p>

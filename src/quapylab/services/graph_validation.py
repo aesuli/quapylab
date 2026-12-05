@@ -182,6 +182,27 @@ def validate_workflow(workflow: WorkflowSpec, registry: NodeRegistry) -> GraphCo
     return GraphCompilation(topological_order=order)
 
 
+def check_required_settings(workflow: WorkflowSpec, registry: NodeRegistry) -> None:
+    """Report nodes whose mandatory settings are empty (an unselected dataset or model).
+
+    Kept apart from structural validation: the runtime still rejects these with a precise
+    error, but a person editing a workflow deserves to hear about them when saving.
+    """
+    details: list[dict[str, str]] = []
+    for node in workflow.nodes:
+        definition = registry.get(node.type, node.version)
+        required = (definition.config_schema or {}).get("required", []) if definition else []
+        for name in required:
+            value = node.config.get(name)
+            if value is None or (isinstance(value, str) and not value.strip()):
+                details.append({"node_id": node.id, "field": name, "reason": "required"})
+    if details:
+        names = ", ".join(sorted({f"{item['node_id']}.{item['field']}" for item in details}))
+        raise GraphValidationError(
+            "missing_required_setting", f"Choose a value for: {names}.", details
+        )
+
+
 # Representation kinds that flow through labelled-collection ports.
 NUMERIC, TEXT, MIXED = "numeric", "text", "mixed"
 
@@ -191,10 +212,14 @@ _TRANSFORMS: dict[str, tuple[str | None, str | None, str]] = {
     "categorical_encoder": ("train", MIXED, NUMERIC),
     "preprocessing": ("train", NUMERIC, NUMERIC),
 }
-_NUMERIC_CONSUMERS = {"fit_quantifier": "train", "model_selection": "train"}
+_NUMERIC_CONSUMERS = {
+    "fit_quantifier": "train",
+    "model_selection": "train",
+    "evaluation": "test",
+}
 _ADVICE = {
-    TEXT: "add a text vectorizer before it",
-    MIXED: "add a categorical encoder before it",
+    TEXT: "add a text vectorizer (or an Apply preprocessor node) before it",
+    MIXED: "add a categorical encoder (or an Apply preprocessor node) before it",
 }
 _DESCRIPTION = {TEXT: "raw text", MIXED: "categorical columns", NUMERIC: "numeric features"}
 
@@ -231,6 +256,8 @@ def check_representations(
     nodes = {node.id: node for node in workflow.nodes}
     incoming = {(edge.target, edge.target_port): edge for edge in workflow.edges}
     produced: dict[str, str | None] = {}
+    # What data each preprocessor was fitted on; None when unknown (a loaded model's).
+    fitted_on: dict[str, str | None] = {}
     problems: list[dict[str, str]] = []
 
     def upstream(node_id: str, port: str) -> str | None:
@@ -249,9 +276,20 @@ def check_representations(
             port, required, output = _TRANSFORMS[node.type]
             actual = upstream(node_id, port or "train")
             produced[node_id] = output
+            fitted_on[node_id] = required
             if actual is not None and required is not None and actual != required:
                 need = f"needs {_DESCRIPTION[required]}"
                 problems.append(_problem(node_id, node.type, port or "train", actual, need))
+        elif node.type == "load_model":
+            fitted_on[node_id] = None
+        elif node.type == "apply_preprocessor":
+            produced[node_id] = NUMERIC
+            edge = incoming.get((node_id, "preprocessor"))
+            expected = fitted_on.get(edge.source) if edge else None
+            actual = upstream(node_id, "collection")
+            if expected is not None and actual is not None and actual != expected:
+                need = f"was fitted on {_DESCRIPTION[expected]}"
+                problems.append(_problem(node_id, node.type, "collection", actual, need))
         elif node.type in _NUMERIC_CONSUMERS:
             port = _NUMERIC_CONSUMERS[node.type]
             actual = upstream(node_id, port)
@@ -271,7 +309,9 @@ def check_representations(
 
 def _problem(node_id: str, node_type: str, port: str, actual: str, need: str) -> dict[str, str]:
     advice = _ADVICE.get(actual)
-    if actual == NUMERIC:
+    if need.startswith("was fitted on"):
+        hint = "feed it data in the same form it was fitted on"
+    elif actual == NUMERIC:
         hint = "use a dataset with the right column roles, or remove this node"
     else:
         hint = advice or "check the dataset"

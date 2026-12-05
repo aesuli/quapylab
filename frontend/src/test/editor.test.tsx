@@ -20,7 +20,19 @@ type Responder = (call: Call) => { status?: number; body?: unknown } | undefined
 
 const definitions = [
   { type: "split", version: 1, title: "Split", category: "data", inputs: [], outputs: [{ name: "train", data_type: "labelled_collection", required: true }], config_schema: { properties: {} } },
+  {
+    type: "load_model",
+    version: 1,
+    title: "Load model",
+    category: "data",
+    inputs: [],
+    outputs: [{ name: "quantifier", data_type: "fitted_quantifier", required: true }],
+    config_schema: { properties: { model_id: { type: "string", title: "Saved model" } }, required: ["model_id"] },
+  },
   { type: "report", version: 1, title: "Report", category: "output", inputs: [], outputs: [], config_schema: { properties: {} } },
+];
+const savedModels = [
+  { id: "m1", name: "Churn ACC", version: 2, artifact_id: "a", producing_run_id: "r", classes: ["no", "yes"], created_at: null, manifest: { method: "acc", preprocessors: ["categorical_encoder"], datasets: [{ dataset: "churn", version_id: "v" }] } },
 ];
 const workflow = { id: "wf1", name: "Demo", draft_revision_id: "rev1" };
 const graph = { schema_version: 1, nodes: [{ id: "split-1", type: "split", version: 1, config: {}, position: { x: 70, y: 120 } }], edges: [] };
@@ -45,6 +57,7 @@ function defaults({ method, path }: Call): { status?: number; body?: unknown } {
   if (key === "GET /api/v1/node-types") return { body: { items: definitions } };
   if (key === "GET /api/v1/projects/p1/workflows") return { body: { items: [workflow] } };
   if (key === "GET /api/v1/projects/p1/runs") return { body: { items: [], next_cursor: null } };
+  if (key === "GET /api/v1/projects/p1/models") return { body: { items: savedModels } };
   if (key === "GET /api/v1/projects/p1/datasets") return { body: { items: [] } };
   if (key === "GET /api/v1/dataset-sources/quapy") return { body: { items: [] } };
   if (path.startsWith("/api/v1/workflow-revisions/")) return { body: { id: path.split("/").pop(), workflow_id: "wf1", graph } };
@@ -176,5 +189,38 @@ describe("WorkflowEditor", () => {
     expect(screen.getByRole("button", { name: /save & run/i })).toBeDisabled();
     await userEvent.keyboard("{Control>}s{/Control}");
     expect(posts(calls, "/api/v1/workflows/validate")).toHaveLength(0);
+  });
+
+  it("lets a Load model node pick a saved model and shows what it contains", async () => {
+    fakeBackend();
+    await openEditor();
+    await userEvent.click(screen.getByRole("button", { name: /add node/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /load model/i }));
+
+    const picker = await screen.findByRole("combobox", { name: /saved model/i });
+    await userEvent.selectOptions(picker, "m1");
+    expect(screen.getByText("Preprocessing: categorical encoder")).toBeInTheDocument();
+    expect(screen.getByText("Trained on churn")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Unsaved changes");
+  });
+
+  it("deletes a saved model from the library after confirmation", async () => {
+    let models = [...savedModels];
+    const calls = fakeBackend(({ method, path }) => {
+      if (method === "GET" && path === "/api/v1/projects/p1/models") return { body: { items: models } };
+      if (method === "DELETE" && path === "/api/v1/models/m1") {
+        models = [];
+        return { status: 204 };
+      }
+      return undefined;
+    });
+    await openEditor();
+    await userEvent.click(screen.getByRole("button", { name: "Library ▾" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: /saved models \(1\)/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete Churn ACC version 2" }));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(screen.getByText(/No saved models yet/)).toBeInTheDocument());
+    expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(1);
   });
 });

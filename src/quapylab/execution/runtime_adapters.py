@@ -19,7 +19,16 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from quapylab.persistence.models import Artifact, Dataset, DatasetVersion, NodeRun, Project, Run
+from quapylab.execution.preprocessing import ModelPackage, PreprocessorChain
+from quapylab.persistence.models import (
+    Artifact,
+    Dataset,
+    DatasetVersion,
+    Model,
+    NodeRun,
+    Project,
+    Run,
+)
 from quapylab.services.artifacts import ArtifactService
 
 Adapter = Callable[[Session, Run, NodeRun], None]
@@ -30,6 +39,7 @@ _QUANTIFIER_SPEC_MEDIA_TYPE = "application/vnd.quapylab.quantifier-spec+json"
 _SPLIT_MEDIA_TYPE = "application/vnd.quapylab.dataset-split+json"
 _PROTOCOL_MEDIA_TYPE = "application/vnd.quapylab.protocol+json"
 _TRANSFORMER_MEDIA_TYPE = "application/vnd.quapylab.sklearn-transformer+pickle"
+_MODEL_PACKAGE_MEDIA_TYPE = "application/vnd.quapylab.model-package+pickle"
 
 
 class RuntimeNodeExecutor:
@@ -45,6 +55,9 @@ class RuntimeNodeExecutor:
             ("preprocessing", 1): self._preprocessing,
             ("text_vectorizer", 1): self._text_vectorizer,
             ("categorical_encoder", 1): self._categorical_encoder,
+            ("apply_preprocessor", 1): self._apply_preprocessor,
+            ("save_model", 1): self._save_model,
+            ("load_model", 1): self._load_model,
             ("evaluation", 1): self._evaluation,
             ("app", 1): self._app,
             ("npp", 1): self._npp,
@@ -316,6 +329,193 @@ class RuntimeNodeExecutor:
             f"{transformed_train.shape[1]} numeric features (categories learned on training "
             "data only).",
         )
+
+    def _preprocessor_input(self, session: Session, run: Run, node: NodeRun, port: str) -> Any:
+        return self._load_preprocessor(_input_artifact(session, run, node, port))
+
+    def _load_preprocessor(self, artifact: Artifact) -> Any:
+        serialization = artifact.serialization
+        if (
+            artifact.kind != "fitted-tabular-transformer"
+            or artifact.media_type != _TRANSFORMER_MEDIA_TYPE
+            or serialization.get("format") != "pickle"
+            or serialization.get("trusted_producer") != "workflow-runtime"
+        ):
+            raise RuntimeError("Preprocessor input is not a trusted runtime artifact.")
+        return _load_pickle(self._artifacts, artifact)
+
+    def _apply_preprocessor(self, session: Session, run: Run, node: NodeRun) -> None:
+        preprocessor = self._preprocessor_input(session, run, node, "preprocessor")
+        collection = self._collection_input(session, run, node, "collection")
+        try:
+            transformed = preprocessor.transform(collection.instances)
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
+            raise ValueError(
+                "The preprocessor cannot transform this data; it must have the same columns "
+                f"and form as the data the preprocessor was fitted on ({error})."
+            ) from error
+        from quapy.data.base import LabelledCollection
+
+        output = LabelledCollection(transformed, collection.labels, classes=collection.classes_)
+        node.output_artifact_ids = [self._store_materialization(session, run, node, output).id]
+        _log(node, "apply_preprocessor.completed", "Applied a fitted preprocessor (no refitting).")
+
+    def _save_model(self, session: Session, run: Run, node: NodeRun) -> None:
+        name = _config(node).get("name")
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 200:
+            raise ValueError("Save model needs a name of up to 200 characters.")
+        name = name.strip()
+        quantifier = self._quantifier_input(session, run, node)
+        method = self._quantifier_method_input(session, run, node)
+        steps: list[Any] = []
+        kinds: list[str] = []
+        for port in ("preprocessor_1", "preprocessor_2", "preprocessor_3"):
+            artifact = _optional_input_artifact(session, run, node, port)
+            if artifact is None:
+                continue
+            fitted = self._load_preprocessor(artifact)
+            if isinstance(fitted, PreprocessorChain):
+                steps.extend(fitted.steps)
+                kinds.extend(fitted.kinds)
+                continue
+            steps.append(fitted)
+            producer = (
+                session.get(NodeRun, artifact.producing_node_run_id)
+                if artifact.producing_node_run_id
+                else None
+            )
+            kinds.append(producer.node_type if producer else type(fitted).__name__)
+        try:
+            classes = [str(item) for item in quantifier.classes_]
+        except AttributeError:
+            classes = []
+        manifest = _model_manifest(session, run, name, method, kinds, classes)
+        package = ModelPackage(
+            quantifier=quantifier,
+            preprocessor=PreprocessorChain(steps, kinds) if steps else None,
+            method=method,
+            manifest=manifest,
+        )
+        artifact = self._artifacts.create(
+            session,
+            group_id=_run_group_id(session, run),
+            producing_run_id=run.id,
+            producing_node_run_id=node.id,
+            kind="model-package",
+            media_type=_MODEL_PACKAGE_MEDIA_TYPE,
+            content=pickle.dumps(package, protocol=pickle.HIGHEST_PROTOCOL),
+            serialization={
+                "format": "pickle",
+                "trusted_producer": "workflow-runtime",
+                "schema_version": 1,
+                "method": method,
+            },
+        )
+        existing = session.scalar(
+            select(Model).where(
+                Model.project_id == run.project_id,
+                Model.name == name,
+                Model.artifact_id == artifact.id,
+                Model.deleted_at.is_(None),
+            )
+        )
+        if existing is None:
+            latest = session.scalars(
+                select(Model.version)
+                .where(Model.project_id == run.project_id, Model.name == name)
+                .order_by(Model.version.desc())
+            ).first()
+            existing = Model(
+                project_id=run.project_id,
+                producing_run_id=run.id,
+                artifact_id=artifact.id,
+                name=name,
+                version=(latest or 0) + 1,
+                classes=classes,
+                input_signature={"datasets": manifest["datasets"], "preprocessors": kinds},
+                dependency_info=manifest["libraries"],
+                manifest=manifest,
+            )
+            session.add(existing)
+            session.flush()
+            message = f"Saved model {name!r} as version {existing.version}."
+        else:
+            message = f"Model {name!r} version {existing.version} is unchanged; nothing new saved."
+        node.output_artifact_ids = [artifact.id]
+        _log(node, "save_model.completed", message)
+
+    def _load_model(self, session: Session, run: Run, node: NodeRun) -> None:
+        model_id = _config(node).get("model_id")
+        model = session.get(Model, model_id) if isinstance(model_id, str) else None
+        if model is None or model.project_id != run.project_id or model.deleted_at is not None:
+            raise ValueError(
+                "The saved model selected in this Load model node no longer exists; "
+                "choose another one."
+            )
+        source = session.get(Artifact, model.artifact_id)
+        group_id = _run_group_id(session, run)
+        if (
+            source is None
+            or source.group_id != group_id
+            or source.kind != "model-package"
+            or source.media_type != _MODEL_PACKAGE_MEDIA_TYPE
+            or source.serialization.get("trusted_producer") != "workflow-runtime"
+        ):
+            raise RuntimeError("Saved model is not a trusted model package.")
+        package = _load_pickle(self._artifacts, source)
+        if not isinstance(package, ModelPackage):
+            raise RuntimeError("Saved model package is malformed.")
+        quantifier = self._artifacts.create(
+            session,
+            group_id=group_id,
+            producing_run_id=run.id,
+            producing_node_run_id=node.id,
+            kind="quapy-quantifier",
+            media_type=_QUANTIFIER_MEDIA_TYPE,
+            content=pickle.dumps(package.quantifier, protocol=pickle.HIGHEST_PROTOCOL),
+            serialization={
+                "format": "pickle",
+                "trusted_producer": "workflow-runtime",
+                "method": package.method,
+                "loaded_from_model_id": model.id,
+            },
+        )
+        outputs = [quantifier.id]
+        if package.preprocessor is not None:
+            outputs.append(
+                self._artifacts.create(
+                    session,
+                    group_id=group_id,
+                    producing_run_id=run.id,
+                    producing_node_run_id=node.id,
+                    kind="fitted-tabular-transformer",
+                    media_type=_TRANSFORMER_MEDIA_TYPE,
+                    content=pickle.dumps(package.preprocessor, protocol=pickle.HIGHEST_PROTOCOL),
+                    serialization={
+                        "format": "pickle",
+                        "trusted_producer": "workflow-runtime",
+                        "fit_scope": "train_only",
+                        "steps": package.preprocessor.kinds,
+                        "loaded_from_model_id": model.id,
+                    },
+                ).id
+            )
+        node.output_artifact_ids = outputs
+        _log(
+            node,
+            "load_model.completed",
+            f"Loaded model {model.name!r} version {model.version} "
+            f"({package.method}, {len(package.preprocessor.steps) if package.preprocessor else 0}"
+            " preprocessing steps).",
+        )
+        drift = _library_drift(model.dependency_info, run.environment)
+        if drift:
+            _log(
+                node,
+                "load_model.library_drift",
+                "Warning: this model was trained with different library versions than the "
+                f"current environment ({drift}); results may differ.",
+            )
 
     def _method_quantifier_specification(self, session: Session, run: Run, node: NodeRun) -> None:
         method = node.node_type
@@ -1123,6 +1323,60 @@ def _source_dataset_version_id(session: Session, run: Run, split_node: NodeRun) 
     if not isinstance(version_id, str):
         raise RuntimeError("Split source has no immutable dataset-version binding.")
     return version_id
+
+
+def _model_manifest(
+    session: Session, run: Run, name: str, method: str, kinds: list[str], classes: list[str]
+) -> dict[str, Any]:
+    """Describe what a saved model was trained on, so it can be inspected and reused safely."""
+    bindings = run.environment.get("dataset_version_bindings", {})
+    datasets: list[dict[str, Any]] = []
+    for version_id in dict.fromkeys(bindings.values() if isinstance(bindings, dict) else []):
+        version = session.get(DatasetVersion, version_id)
+        if version is None:
+            continue
+        dataset = session.get(Dataset, version.dataset_id)
+        datasets.append(
+            {
+                "dataset": dataset.name if dataset else None,
+                "version_id": version.id,
+                "representation": version.schema.get("representation"),
+                "label_column": version.ingestion_report.get("label_column"),
+                "parse": version.source.get("parse"),
+                "columns": [
+                    {"name": item.get("name"), "type": item.get("type"), "role": item.get("role")}
+                    for item in version.schema.get("columns", [])
+                ],
+            }
+        )
+    application = run.environment.get("application", {})
+    libraries = {
+        "python": application.get("python"),
+        **(application.get("packages") or {}),
+    }
+    return {
+        "schema_version": 1,
+        "name": name,
+        "method": method,
+        "preprocessors": kinds,
+        "classes": classes,
+        "trained_run_id": run.id,
+        "workflow_revision_id": run.workflow_revision_id,
+        "seed": run.seed,
+        "datasets": datasets,
+        "libraries": libraries,
+    }
+
+
+def _library_drift(trained: dict[str, Any], environment: dict[str, Any]) -> str:
+    application = environment.get("application", {})
+    current = {"python": application.get("python"), **(application.get("packages") or {})}
+    changed = [
+        f"{name} {trained[name]} -> {current[name]}"
+        for name in ("python", "quapy", "scikit-learn", "numpy")
+        if trained.get(name) and current.get(name) and trained[name] != current[name]
+    ]
+    return ", ".join(changed)
 
 
 def _config(node: NodeRun) -> dict[str, Any]:

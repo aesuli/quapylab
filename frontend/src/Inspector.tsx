@@ -1,7 +1,8 @@
 import type { Node } from "@xyflow/react";
 import { numericProperty, propertyValue, value, visibleProperty } from "./editorApi";
 import { DatasetSummary } from "./DatasetViews";
-import type { Data, Dataset, DatasetVersion, Definition, Property } from "./editorTypes";
+import { ModelSummary } from "./ModelLibrary";
+import type { Data, Dataset, DatasetVersion, Definition, Property, SavedModel } from "./editorTypes";
 
 export function GenericPropertyInput({ property, current, editable, required, change }: { property: Property; current: unknown; editable: boolean; required: boolean; change: (value: unknown) => void }) {
   const disabled = !editable || property.readOnly === true;
@@ -35,7 +36,7 @@ export function datasetFieldApplies(name: string, representation: string, fromQu
   return name !== "text_column";
 }
 
-export function Inspector({ node, definition, version, datasets, editable, change, remove }: { node: Node<Data>; definition: Definition; version: DatasetVersion | null; datasets: Dataset[]; editable: boolean; change: (key: string, value: unknown) => void; remove: () => void }) {
+export function Inspector({ node, definition, version, datasets, models = [], editable, change, remove }: { node: Node<Data>; definition: Definition; version: DatasetVersion | null; datasets: Dataset[]; models?: SavedModel[]; editable: boolean; change: (key: string, value: unknown) => void; remove: () => void }) {
   const config = node.data.config;
   const representation = value(config.representation || "tabular");
   const columns = version?.schema.columns || [];
@@ -116,6 +117,19 @@ export function Inspector({ node, definition, version, datasets, editable, chang
                         </option>
                       ))}
                   </select>
+                ) : definition.type === "load_model" && name === "model_id" ? (
+                  <>
+                    <select disabled={!editable} value={value(config[name])} onChange={(e) => change(name, e.target.value)}>
+                      <option value="">Select a saved model</option>
+                      {!!config[name] && !models.some((model) => model.id === config[name]) && <option value={value(config[name])}>(unavailable model)</option>}
+                      {models.map((model) => (
+                        <option key={model.id} value={model.id}>
+                          {model.name} · v{model.version}
+                        </option>
+                      ))}
+                    </select>
+                    {models.find((model) => model.id === config[name]) && <ModelSummary model={models.find((model) => model.id === config[name]) as SavedModel} />}
+                  </>
                 ) : property.enum ? (
                   <select disabled={!editable || property.readOnly === true} value={value(propertyValue(property, config, name))} onChange={(e) => change(name, e.target.value)}>
                     {property.enum.map((item) => (

@@ -63,7 +63,7 @@ def test_csv_to_report(page: Page, tmp_path: Path) -> None:
 
     # Dataset import
     csv = write_csv(tmp_path / "blobs.csv")
-    page.get_by_role("button", name="Data").click()
+    page.get_by_role("button", name="Library").click()
     page.locator(".menu-item", has_text="Import CSV/TSV").locator("input").set_input_files(str(csv))
     wizard = page.get_by_role("dialog")
     expect(wizard).to_contain_text("300 rows")

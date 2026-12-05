@@ -111,6 +111,7 @@ def test_node_types_are_published_by_the_server() -> None:
     assert [item["type"] for item in body["items"]] == [
         "acc",
         "app",
+        "apply_preprocessor",
         "categorical_encoder",
         "comparison",
         "dataset",
@@ -119,6 +120,7 @@ def test_node_types_are_published_by_the_server() -> None:
         "evaluation",
         "fit_quantifier",
         "hdy",
+        "load_model",
         "logistic_regression",
         "model_selection",
         "npp",
@@ -128,6 +130,7 @@ def test_node_types_are_published_by_the_server() -> None:
         "protocol_evaluation",
         "random_forest",
         "report",
+        "save_model",
         "split",
         "text_vectorizer",
     ]

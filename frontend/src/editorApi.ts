@@ -36,10 +36,12 @@ export const datasetOutputs = (definition: Definition | undefined, version: Data
 export const paletteCategoryOrder = ["data", "preprocessing", "classifier", "quantifier", "protocol", "optimization", "evaluation", "output"];
 export const paletteNodeOrder = [
   "dataset",
+  "load_model",
   "split",
   "preprocessing",
   "text_vectorizer",
   "categorical_encoder",
+  "apply_preprocessor",
   "logistic_regression",
   "random_forest",
   "acc",
@@ -56,6 +58,7 @@ export const paletteNodeOrder = [
   "protocol_evaluation",
   "report",
   "comparison",
+  "save_model",
 ];
 export const paletteRank = (items: string[], value: string) => {
   const rank = items.indexOf(value);

@@ -223,7 +223,10 @@ class Artifact(Base):
 
 
 class Model(Base):
+    """A saved, reusable model package: a fitted quantifier plus its preprocessors."""
+
     __tablename__ = "models"
+    __table_args__ = (UniqueConstraint("project_id", "name", "version", name="uq_model_version"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
@@ -233,4 +236,7 @@ class Model(Base):
     input_signature: Mapped[dict[str, Any]] = mapped_column(JSON)
     classes: Mapped[list[str]] = mapped_column(JSON)
     dependency_info: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    manifest: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
