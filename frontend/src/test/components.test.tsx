@@ -338,6 +338,6 @@ describe("describeArtifact for models and preprocessors", () => {
   it("offers a prevalence prediction as JSON and CSV", () => {
     const view = describeArtifact({ id: "p1", kind: "prevalence-prediction", media_type: "application/vnd.quapylab.prevalence-prediction+json", size_bytes: 300 });
     expect(view).toMatchObject({ title: "Prevalence prediction", primary: true });
-    expect(view.actions.map((action) => action.label)).toEqual(["Download JSON", "Export CSV"]);
+    expect(view.actions.map((action) => action.label)).toEqual(["View", "Download JSON", "Export CSV"]);
   });
 });

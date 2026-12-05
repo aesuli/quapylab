@@ -750,3 +750,21 @@ label { color: var(--text-2); }
 .model-group { display: grid; gap: 6px; padding-bottom: 8px; }
 .model-group > strong { font-size: 13px; }
 .dataset-summary small { color: var(--text-3); }
+
+/* ---------- Result viewer & charts ---------- */
+.comparison-panel { max-height: min(62vh, 640px); }
+.chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 520px)); justify-content: start; gap: 12px; margin-top: 10px; }
+.chart { margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.chart figcaption { color: var(--text-2); font-size: 12px; font-weight: 600; }
+.chart svg { display: block; width: 100%; height: auto; }
+.chart__grid { stroke: var(--border); }
+.chart__tick { fill: var(--text-3); font-size: 10px; font-variant-numeric: tabular-nums; }
+.chart__label { fill: var(--text-2); font-size: 11px; }
+.chart__diagonal { stroke: var(--text-3); stroke-dasharray: 4 4; }
+.chart svg line:not([class]) { stroke-width: 1.5; }
+.chart__legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 4px 0 0; padding: 0; color: var(--text-2); font-size: 11px; list-style: none; }
+.chart__legend i { display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 2px; }
+.chart-picker { display: flex; align-items: center; gap: 6px; margin: 4px 0; color: var(--text-2); font-size: 12px; }
+.chart-picker select { width: auto; }
+.viewer-summary { margin: 8px 0 0; color: var(--text-2); font-size: 12px; }
+.report-frame { width: 100%; height: 420px; margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; }

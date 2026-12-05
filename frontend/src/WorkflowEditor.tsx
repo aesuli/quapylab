@@ -11,6 +11,9 @@ import { Inspector } from "./Inspector";
 import { ModelLibrary } from "./ModelLibrary";
 import { LabNode } from "./LabNode";
 import { ComparisonPanel, RunPanel } from "./RunPanels";
+import { ResultPanel } from "./ResultViewer";
+import type { ViewerContent } from "./ResultViewer";
+import { describeArtifact } from "./artifacts";
 
 const nodeTypes = { lab: LabNode };
 export function WorkflowEditor({ projectId, editable, session }: { projectId: string; editable: boolean; session: Session }) {
@@ -49,6 +52,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
   const [undoStack, setUndoStack] = useState<EditorSnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<EditorSnapshot[]>([]);
   const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [viewer, setViewer] = useState<ViewerContent | null>(null);
   const [datasetVersions, setDatasetVersions] = useState<Record<string, DatasetVersion>>({});
   const { askName, askConfirm, dialog, open: dialogOpen } = useDialogs();
   const [baseline, setBaseline] = useState(EMPTY_SIGNATURE);
@@ -579,9 +583,30 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
       setError(reason instanceof Error ? reason.message : "Could not cancel the run.");
     }
   }
+  async function viewArtifact(artifactId: string) {
+    const artifact = nodeRuns.flatMap((node) => node.outputs).find((item) => item.id === artifactId);
+    if (!artifact) return;
+    const title = describeArtifact(artifact).title;
+    try {
+      setComparison(null);
+      if (artifact.media_type === "text/html") {
+        const response = await fetch(`/api/v1/artifacts/${artifactId}/download`, { credentials: "same-origin" });
+        if (!response.ok) throw new Error("The report could not be loaded.");
+        setViewer({ kind: "html", title, html: await response.text() });
+        return;
+      }
+      const data = await api<never>(`/api/v1/artifacts/${artifactId}/download`);
+      const kind = artifact.kind === "model-selection-result" ? "selection" : artifact.kind === "prevalence-prediction" ? "prediction" : "evaluation";
+      setViewer({ kind, title, data } as ViewerContent);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not open the result.");
+    }
+  }
   async function viewComparison(artifactId: string) {
     try {
-      setComparison(await api<Comparison>(`/api/v1/artifacts/${artifactId}/download`));
+      const loaded = await api<Comparison>(`/api/v1/artifacts/${artifactId}/download`);
+      setViewer(null);
+      setComparison(loaded);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not open the comparison.");
     }
@@ -920,8 +945,9 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
           }}
         />
       )}
-      {run && runOpen && <RunPanel run={run} history={runHistory} hasMore={runCursor !== null} loadingMore={loadingRuns} loadMore={() => void loadOlderRuns()} nodes={nodeRuns} editable={editable} choose={(selectedRun) => void openRun(selectedRun)} cancel={() => void cancelRun()} download={(artifactId, csv) => void downloadArtifact(artifactId, csv)} viewComparison={(artifactId) => void viewComparison(artifactId)} close={() => setRunOpen(false)} />}
+      {run && runOpen && <RunPanel run={run} history={runHistory} hasMore={runCursor !== null} loadingMore={loadingRuns} loadMore={() => void loadOlderRuns()} nodes={nodeRuns} editable={editable} choose={(selectedRun) => void openRun(selectedRun)} cancel={() => void cancelRun()} download={(artifactId, csv) => void downloadArtifact(artifactId, csv)} viewComparison={(artifactId) => void viewComparison(artifactId)} view={(artifactId) => void viewArtifact(artifactId)} close={() => setRunOpen(false)} />}
       {comparison && <ComparisonPanel comparison={comparison} close={() => setComparison(null)} />}
+      {viewer && <ResultPanel content={viewer} close={() => setViewer(null)} />}
       <div className="editor-body">
         <div className="canvas">
           <ReactFlow

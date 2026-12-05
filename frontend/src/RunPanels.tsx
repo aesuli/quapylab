@@ -1,5 +1,6 @@
 import { describeArtifact } from "./artifacts";
 import type { ArtifactAction, ArtifactView } from "./artifacts";
+import { ComparisonCharts } from "./ResultViewer";
 import type { ArtifactSummary, Comparison, NodeRun, Run } from "./editorTypes";
 
 export function ComparisonPanel({ comparison, close }: { comparison: Comparison; close: () => void }) {
@@ -44,14 +45,16 @@ export function ComparisonPanel({ comparison, close }: { comparison: Comparison;
           </tbody>
         </table>
       </div>
+      <ComparisonCharts comparison={comparison} />
     </section>
   );
 }
 
-export function RunPanel({ run, history, hasMore = false, loadingMore = false, loadMore = () => {}, nodes, editable, choose, cancel, download, viewComparison, close }: { run: Run; history: Run[]; hasMore?: boolean; loadingMore?: boolean; loadMore?: () => void; nodes: NodeRun[]; editable: boolean; choose: (run: Run) => void; cancel: () => void; download: (artifactId: string, csv: boolean) => void; viewComparison: (artifactId: string) => void; close: () => void }) {
+export function RunPanel({ run, history, hasMore = false, loadingMore = false, loadMore = () => {}, nodes, editable, choose, cancel, download, viewComparison, view = () => {}, close }: { run: Run; history: Run[]; hasMore?: boolean; loadingMore?: boolean; loadMore?: () => void; nodes: NodeRun[]; editable: boolean; choose: (run: Run) => void; cancel: () => void; download: (artifactId: string, csv: boolean) => void; viewComparison: (artifactId: string) => void; view?: (artifactId: string) => void; close: () => void }) {
   const active = ["queued", "preparing", "running", "cancelling"].includes(run.status);
   const act = (artifactId: string, action: ArtifactAction["key"]) => {
     if (action === "view-comparison") viewComparison(artifactId);
+    else if (action === "view") view(artifactId);
     else download(artifactId, action === "csv");
   };
   return (

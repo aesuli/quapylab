@@ -141,11 +141,13 @@ export type NativeDownloadApi = {
 export type Comparison = {
   protocol: string;
   paired_sample_ids: string[];
+  classes?: string[];
   metric_names: string[];
   methods: {
     method_id: string;
     quantifier: string;
     metrics: Record<string, number>;
+    samples?: { true_prevalence: number[]; estimated_prevalence: number[]; metrics?: Record<string, number> }[];
   }[];
   rankings: Record<string, { rank: number; method_id: string; value: number }[]>;
 };

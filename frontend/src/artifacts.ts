@@ -1,6 +1,6 @@
 import type { ArtifactSummary } from "./editorTypes";
 
-export type ArtifactAction = { key: "view-comparison" | "download" | "csv"; label: string; title?: string };
+export type ArtifactAction = { key: "view-comparison" | "view" | "download" | "csv"; label: string; title?: string };
 export type ArtifactView = {
   id: string;
   title: string;
@@ -27,6 +27,7 @@ const TITLES: Record<string, string> = {
   "quantification-protocol": "Sampling protocol",
 };
 const PRIMARY = new Set(["evaluation-result", "evaluation-report", "evaluation-comparison", "comparison-report", "model-selection-result", "model-package", "prevalence-prediction"]);
+const VIEWABLE = new Set(["evaluation-result", "evaluation-report", "comparison-report", "model-selection-result", "prevalence-prediction"]);
 const CSV_EXPORT = new Set(["evaluation-result", "evaluation-comparison", "prevalence-prediction"]);
 
 export function formatSize(bytes: number): string {
@@ -48,6 +49,7 @@ export function describeArtifact(artifact: ArtifactSummary): ArtifactView {
   const kind = format(artifact.media_type);
   const actions: ArtifactAction[] = [];
   if (artifact.kind === "evaluation-comparison") actions.push({ key: "view-comparison", label: "View comparison" });
+  else if (VIEWABLE.has(artifact.kind)) actions.push({ key: "view", label: "View" });
   if (kind === "pickle") {
     actions.push({ key: "download", label: "Download pickle", title: "Python pickle: only load files you produced yourself" });
   } else {
