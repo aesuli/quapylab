@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { addEdge, Background, Connection, Controls, Edge, Node, ReactFlow, ReactFlowInstance, useEdgesState, useNodesState } from "@xyflow/react";
 import { Menu, MenuFile, MenuHeading, MenuItem, MenuSeparator } from "./Menu";
-import { api, datasetOutputs, headers, sortPaletteDefinitions, value, visibleProperty } from "./editorApi";
+import { api, datasetOutputs, headers, inputsFor, sortPaletteDefinitions, value, visibleProperty } from "./editorApi";
 import type { Comparison, RunPage, Data, Dataset, DatasetVersion, Definition, EditorSnapshot, Graph, NativeDownloadApi, NodeRun, Revision, Run, RunStatus, SavedModel, Session, Source, Workflow } from "./editorTypes";
 import { DatasetImport } from "./DatasetImport";
 import { useDialogs } from "./Dialogs";
@@ -252,9 +252,16 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
         }
         const definition = definitionFor(node);
         if (definition) for (const name of Object.keys(definition.config_schema.properties || {})) if (!visibleProperty(definition, name, config)) delete config[name];
-        return { ...node, data: { ...node.data, config } };
+        return { ...node, data: { ...node.data, config, inputs: inputsFor(definition, config) } };
       }),
     );
+    const selectedNode = nodes.find((node) => node.id === selectedId);
+    const selectedDefinition = selectedNode && definitionFor(selectedNode);
+    if (selectedNode && selectedDefinition?.capabilities?.variable_inputs?.count_property === key) {
+      // Connections to inputs that no longer exist go with them.
+      const kept = new Set(inputsFor(selectedDefinition, { ...selectedNode.data.config, [key]: next }).map((port) => port.name));
+      setEdges((current) => current.filter((edge) => edge.target !== selectedId || (edge.targetHandle && kept.has(edge.targetHandle))));
+    }
     if (key === "dataset_version_id" && typeof next === "string" && next) void applyDatasetRoles(selectedId, next);
   }
   /** Fill a dataset node's representation and columns from the roles recorded at import. */
@@ -303,7 +310,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
           nodeType: definition.type,
           version: definition.version,
           config,
-          inputs: definition.inputs,
+          inputs: inputsFor(definition, config),
           outputs: definition.type === "dataset" ? datasetOutputs(definition, undefined) : definition.outputs,
         },
       },

@@ -1,5 +1,5 @@
 import type { Edge, Node } from "@xyflow/react";
-import { datasetOutputs } from "./editorApi";
+import { datasetOutputs, inputsFor } from "./editorApi";
 import type { Data, Definition, Graph, NodeRun } from "./editorTypes";
 
 /** Turn a stored workflow graph into canvas nodes and edges. */
@@ -15,7 +15,7 @@ export function graphToFlow(graph: Graph, definitions: Definition[], runNodes: N
         nodeType: item.type,
         version: item.version,
         config: item.config,
-        inputs: definition?.inputs || [],
+        inputs: inputsFor(definition, item.config),
         outputs: item.type === "dataset" ? datasetOutputs(definition, undefined) : definition?.outputs || [],
         runState: runNodes.find((node) => node.node_id === item.id)?.state,
       },

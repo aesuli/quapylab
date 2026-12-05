@@ -22,6 +22,22 @@ class NodeDefinition:
     config_schema: dict[str, Any] | None = None
     capabilities: dict[str, Any] | None = None
 
+    def inputs_for(self, config: dict[str, Any]) -> tuple[PortDefinition, ...]:
+        """Input ports for a node's settings: variable-input nodes grow and shrink with them."""
+        spec = (self.capabilities or {}).get("variable_inputs")
+        if not spec:
+            return self.inputs
+        count = config.get(spec["count_property"], spec["default"])
+        if isinstance(count, bool) or not isinstance(count, int):
+            count = spec["default"]
+        count = max(spec["minimum"], min(spec["maximum"], count))
+        return tuple(
+            PortDefinition(
+                f"{spec['prefix']}{index}", spec["data_type"], required=index <= spec["minimum"]
+            )
+            for index in range(1, count + 1)
+        )
+
     def as_public_dict(self) -> dict[str, Any]:
         return {
             "type": self.type,
@@ -575,7 +591,32 @@ def default_registry() -> NodeRegistry:
                     PortDefinition("evaluation_3", "evaluation_report", required=False),
                     PortDefinition("evaluation_4", "evaluation_report", required=False),
                 ),
-                capabilities={"paired_samples": True, "maximum_methods": 4},
+                config_schema={
+                    "type": "object",
+                    "properties": {
+                        "methods": {
+                            "type": "integer",
+                            "title": "Methods to compare",
+                            "description": "Number of evaluation inputs (2 to 12).",
+                            "minimum": 2,
+                            "maximum": 12,
+                            "default": 4,
+                        }
+                    },
+                    "additionalProperties": False,
+                },
+                capabilities={
+                    "paired_samples": True,
+                    "maximum_methods": 12,
+                    "variable_inputs": {
+                        "prefix": "evaluation_",
+                        "data_type": "evaluation_report",
+                        "count_property": "methods",
+                        "minimum": 2,
+                        "maximum": 12,
+                        "default": 4,
+                    },
+                },
             ),
             NodeDefinition(
                 "model_selection",

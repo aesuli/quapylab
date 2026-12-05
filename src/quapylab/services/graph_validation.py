@@ -123,7 +123,7 @@ def validate_workflow(workflow: WorkflowSpec, registry: NodeRegistry) -> GraphCo
                 [{"edge_id": edge.id}],
             )
         source_port = _port(definitions[source.id].outputs, edge.source_port)
-        target_port = _port(definitions[target.id].inputs, edge.target_port)
+        target_port = _port(definitions[target.id].inputs_for(target.config), edge.target_port)
         if source_port is None or target_port is None:
             raise GraphValidationError(
                 "unknown_port", "An edge references an unknown port.", [{"edge_id": edge.id}]
@@ -154,7 +154,7 @@ def validate_workflow(workflow: WorkflowSpec, registry: NodeRegistry) -> GraphCo
     missing = [
         {"node_id": node_id, "port": port.name}
         for node_id, definition in definitions.items()
-        for port in definition.inputs
+        for port in definition.inputs_for(node_map[node_id].config)
         if port.required and (node_id, port.name) not in connected_inputs
     ]
     if missing:

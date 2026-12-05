@@ -808,7 +808,12 @@ class RuntimeNodeExecutor:
 
     def _comparison(self, session: Session, run: Run, node: NodeRun) -> None:
         evaluations: list[tuple[str, dict[str, Any]]] = []
-        for port in ("evaluation_1", "evaluation_2", "evaluation_3", "evaluation_4"):
+        bindings = node.resolved_config.get("__inputs")
+        ports = sorted(
+            (name for name in bindings if name.startswith("evaluation_")),
+            key=lambda name: int(name.removeprefix("evaluation_") or 0),
+        ) if isinstance(bindings, dict) else []
+        for port in ports:
             artifact = _optional_input_artifact(session, run, node, port)
             if artifact is None:
                 continue

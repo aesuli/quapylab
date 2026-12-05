@@ -23,6 +23,7 @@ export type Definition = {
   inputs: Port[];
   outputs: Port[];
   config_schema: { required?: string[]; properties?: Record<string, Property> };
+  capabilities?: { variable_inputs?: { prefix: string; data_type: string; count_property: string; minimum: number; maximum: number; default: number } };
 };
 export type Workflow = { id: string; name: string; draft_revision_id: string };
 export type Dataset = { id: string; name: string; current_version_id: string | null };

@@ -1,4 +1,4 @@
-import type { Definition, DatasetVersion, Property, Session } from "./editorTypes";
+import type { Definition, DatasetVersion, Port, Property, Session } from "./editorTypes";
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { credentials: "same-origin", ...init });
@@ -28,6 +28,14 @@ export const propertyValue = (property: Property, config: Record<string, unknown
   const dynamic = property["x-default-by"];
   if (dynamic) return dynamic.values[String(config[dynamic.field] ?? "acc")];
   return property.default;
+};
+/** Input ports for a node's settings: a variable-input node (method comparison) grows and shrinks with them. */
+export const inputsFor = (definition: Definition | undefined, config: Record<string, unknown>): Port[] => {
+  const spec = definition?.capabilities?.variable_inputs;
+  if (!definition || !spec) return definition?.inputs || [];
+  const raw = config[spec.count_property];
+  const count = Math.max(spec.minimum, Math.min(spec.maximum, typeof raw === "number" && Number.isInteger(raw) ? raw : spec.default));
+  return Array.from({ length: count }, (_, index) => ({ name: `${spec.prefix}${index + 1}`, data_type: spec.data_type, required: index + 1 <= spec.minimum }));
 };
 export const datasetOutputs = (definition: Definition | undefined, version: DatasetVersion | undefined) =>
   (definition?.outputs || []).filter((port) => port.name === "all" || version?.schema.splits !== undefined);

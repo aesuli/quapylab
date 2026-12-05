@@ -1,8 +1,13 @@
-import { Handle, Node, NodeProps, Position } from "@xyflow/react";
+import { useEffect } from "react";
+import { Handle, Node, NodeProps, Position, useUpdateNodeInternals } from "@xyflow/react";
 import { portClass } from "./editorApi";
 import type { Data } from "./editorTypes";
 
-export function LabNode({ data }: NodeProps<Node<Data>>) {
+export function LabNode({ id, data }: NodeProps<Node<Data>>) {
+  const updateNodeInternals = useUpdateNodeInternals();
+  const portNames = data.inputs.map((port) => port.name).join();
+  // Ports that appear or disappear (method comparison) need their handles re-measured.
+  useEffect(() => updateNodeInternals(id), [id, portNames, updateNodeInternals]);
   return (
     <div className={`lab-node${data.runState ? ` lab-node--${data.runState}` : ""}`}>
       <div className="lab-node__heading">
