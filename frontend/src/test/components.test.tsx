@@ -334,4 +334,10 @@ describe("describeArtifact for models and preprocessors", () => {
     expect(pickle("model-package")).toMatchObject({ title: "Saved model", primary: true });
     expect(pickle("fitted-tabular-transformer")).toMatchObject({ title: "Fitted preprocessor", primary: false });
   });
+
+  it("offers a prevalence prediction as JSON and CSV", () => {
+    const view = describeArtifact({ id: "p1", kind: "prevalence-prediction", media_type: "application/vnd.quapylab.prevalence-prediction+json", size_bytes: 300 });
+    expect(view).toMatchObject({ title: "Prevalence prediction", primary: true });
+    expect(view.actions.map((action) => action.label)).toEqual(["Download JSON", "Export CSV"]);
+  });
 });

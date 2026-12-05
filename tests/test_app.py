@@ -126,6 +126,7 @@ def test_node_types_are_published_by_the_server() -> None:
         "npp",
         "pacc",
         "pcc",
+        "predict_prevalence",
         "preprocessing",
         "protocol_evaluation",
         "random_forest",

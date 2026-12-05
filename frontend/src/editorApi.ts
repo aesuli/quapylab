@@ -58,6 +58,7 @@ export const paletteNodeOrder = [
   "protocol_evaluation",
   "report",
   "comparison",
+  "predict_prevalence",
   "save_model",
 ];
 export const paletteRank = (items: string[], value: string) => {

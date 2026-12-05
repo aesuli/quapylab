@@ -217,6 +217,17 @@ _NUMERIC_CONSUMERS = {
     "model_selection": "train",
     "evaluation": "test",
 }
+_LABEL_CONSUMERS = {
+    "split": ("dataset",),
+    "preprocessing": ("train", "test"),
+    "text_vectorizer": ("train", "test"),
+    "categorical_encoder": ("train", "test"),
+    "fit_quantifier": ("train",),
+    "model_selection": ("train",),
+    "evaluation": ("test",),
+    "app": ("collection",),
+    "npp": ("collection",),
+}
 _ADVICE = {
     TEXT: "add a text vectorizer (or an Apply preprocessor node) before it",
     MIXED: "add a categorical encoder (or an Apply preprocessor node) before it",
@@ -243,6 +254,18 @@ def _dataset_representation(config: dict[str, Any], version: Any) -> str | None:
     return MIXED if categorical else NUMERIC
 
 
+def _dataset_unlabelled(config: dict[str, Any], version: Any) -> bool:
+    if version is None or version.source.get("provider") == "quapy":
+        return False
+    roles = [column.get("role") for column in (version.schema or {}).get("columns", [])]
+    return not (
+        config.get("label_column")
+        or version.ingestion_report.get("label_column")
+        or "label" in roles
+        or version.classes
+    )
+
+
 def check_representations(
     workflow: WorkflowSpec,
     compilation: GraphCompilation,
@@ -259,6 +282,12 @@ def check_representations(
     # What data each preprocessor was fitted on; None when unknown (a loaded model's).
     fitted_on: dict[str, str | None] = {}
     problems: list[dict[str, str]] = []
+    # Nodes whose collections carry no labels (a dataset imported without a label column).
+    unlabelled: set[str] = set()
+
+    def upstream_unlabelled(node_id: str, port: str) -> bool:
+        edge = incoming.get((node_id, port))
+        return edge is not None and edge.source in unlabelled
 
     def upstream(node_id: str, port: str) -> str | None:
         edge = incoming.get((node_id, port))
@@ -266,10 +295,24 @@ def check_representations(
 
     for node_id in compilation.topological_order:
         node = nodes[node_id]
+        for label_port in _LABEL_CONSUMERS.get(node.type, ()):
+            if upstream_unlabelled(node_id, label_port):
+                title = node.type.replace("_", " ").capitalize()
+                problems.append(
+                    {
+                        "node_id": node_id,
+                        "port": label_port,
+                        "message": f"{title} needs labelled data but receives a dataset without "
+                        "labels; choose a labelled dataset (unlabelled data can only be "
+                        "preprocessed and given to Predict prevalence)",
+                    }
+                )
         if node.type == "dataset":
             version_id = node.config.get("dataset_version_id")
             version = resolve_version(version_id) if isinstance(version_id, str) else None
             produced[node_id] = _dataset_representation(node.config, version)
+            if _dataset_unlabelled(node.config, version):
+                unlabelled.add(node_id)
         elif node.type == "split":
             produced[node_id] = upstream(node_id, "dataset")
         elif node.type in _TRANSFORMS:
@@ -284,11 +327,24 @@ def check_representations(
             fitted_on[node_id] = None
         elif node.type == "apply_preprocessor":
             produced[node_id] = NUMERIC
+            if upstream_unlabelled(node_id, "collection"):
+                unlabelled.add(node_id)
             edge = incoming.get((node_id, "preprocessor"))
             expected = fitted_on.get(edge.source) if edge else None
             actual = upstream(node_id, "collection")
             if expected is not None and actual is not None and actual != expected:
                 need = f"was fitted on {_DESCRIPTION[expected]}"
+                problems.append(_problem(node_id, node.type, "collection", actual, need))
+        elif node.type == "predict_prevalence":
+            actual = upstream(node_id, "collection")
+            edge = incoming.get((node_id, "preprocessor"))
+            if edge is not None:
+                expected = fitted_on.get(edge.source)
+                if expected is not None and actual is not None and actual != expected:
+                    need = f"was fitted on {_DESCRIPTION[expected]}"
+                    problems.append(_problem(node_id, node.type, "collection", actual, need))
+            elif actual in _ADVICE:
+                need = "needs numeric features"
                 problems.append(_problem(node_id, node.type, "collection", actual, need))
         elif node.type in _NUMERIC_CONSUMERS:
             port = _NUMERIC_CONSUMERS[node.type]

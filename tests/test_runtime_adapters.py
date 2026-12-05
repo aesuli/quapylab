@@ -360,6 +360,7 @@ def _prepared_run(
         f"/api/v1/projects/{project_id}/runs",
         json={"workflow_revision_id": workflow["draft_revision_id"], "seed": 1},
     ).get_json()
+    assert "id" in run, run
     return application, client, run["id"]
 
 

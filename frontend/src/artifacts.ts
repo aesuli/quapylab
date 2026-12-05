@@ -22,11 +22,12 @@ const TITLES: Record<string, string> = {
   "quapy-materialization": "Dataset (QuaPy format)",
   "fitted-tabular-transformer": "Fitted preprocessor",
   "model-package": "Saved model",
+  "prevalence-prediction": "Prevalence prediction",
   "quapy-quantifier": "Fitted quantifier",
   "quantification-protocol": "Sampling protocol",
 };
-const PRIMARY = new Set(["evaluation-result", "evaluation-report", "evaluation-comparison", "comparison-report", "model-selection-result", "model-package"]);
-const CSV_EXPORT = new Set(["evaluation-result", "evaluation-comparison"]);
+const PRIMARY = new Set(["evaluation-result", "evaluation-report", "evaluation-comparison", "comparison-report", "model-selection-result", "model-package", "prevalence-prediction"]);
+const CSV_EXPORT = new Set(["evaluation-result", "evaluation-comparison", "prevalence-prediction"]);
 
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

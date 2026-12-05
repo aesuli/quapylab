@@ -31,3 +31,13 @@ class ModelPackage:
     preprocessor: PreprocessorChain | None
     method: str
     manifest: dict[str, Any]
+
+
+@dataclass(slots=True)
+class UnlabelledCollection:
+    """Instances without labels, e.g. new data a saved model should make predictions for."""
+
+    instances: Any
+    feature_names: list[str] | None = None
+    labels: None = None
+    classes_: None = None

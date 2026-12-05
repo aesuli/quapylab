@@ -41,12 +41,26 @@ class Lab:
         ).get_json()
         self.dataset = node("dataset", "dataset", {"dataset_version_id": version["id"]})
 
-    def validate(self, nodes: list[dict], edges: list[dict]) -> Any:
-        graph = {"schema_version": 1, "nodes": [self.dataset, *nodes], "edges": edges}
+    def add_dataset(
+        self, content: bytes, filename: str, node_id: str = "dataset", roles: dict | None = None
+    ) -> dict:
+        form: dict[str, Any] = {"name": filename, "file": (BytesIO(content), filename)}
+        if roles is not None:
+            form["column_roles"] = json.dumps(roles)
+        version = self.client.post(
+            f"/api/v1/projects/{self.project_id}/datasets", data=form
+        ).get_json()
+        assert "id" in version, version
+        return node(node_id, "dataset", {"dataset_version_id": version["id"]})
+
+    def validate(self, nodes: list[dict], edges: list[dict], dataset: dict | None = None) -> Any:
+        graph = {"schema_version": 1, "nodes": [dataset or self.dataset, *nodes], "edges": edges}
         return self.client.post("/api/v1/workflows/validate", json=graph)
 
-    def run(self, nodes: list[dict], edges: list[dict]) -> tuple[str, list[dict[str, Any]]]:
-        graph = {"schema_version": 1, "nodes": [self.dataset, *nodes], "edges": edges}
+    def run(
+        self, nodes: list[dict], edges: list[dict], dataset: dict | None = None
+    ) -> tuple[str, list[dict[str, Any]]]:
+        graph = {"schema_version": 1, "nodes": [dataset or self.dataset, *nodes], "edges": edges}
         created = self.client.post(
             f"/api/v1/projects/{self.project_id}/workflows", json={"name": "w", "graph": graph}
         )

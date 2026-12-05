@@ -26,6 +26,7 @@ import csv
 import inspect
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import quapy as qp
@@ -89,8 +90,6 @@ def _dataset(node):
         or descriptor.get("label_column")
         or next((name for name, role in roles.items() if role == "label"), None)
     )
-    if not label:
-        raise ValueError(f"Dataset {descriptor['name']!r} needs a label_column.")
 
     def number(cell):
         if cell is None:
@@ -123,6 +122,9 @@ def _dataset(node):
             ],
             dtype=object if categorical else float,
         )
+    if not label:
+        # Data without labels can only be preprocessed and given to predict_prevalence.
+        return {"all": SimpleNamespace(instances=instances, labels=None, classes_=None)}
     labels = np.asarray([row[label] for row in rows])
     return {
         "all": LabelledCollection(instances, labels, classes=descriptor.get("classes") or None)
@@ -314,12 +316,23 @@ def run():
             outputs = {"quantifier": (kind, inputs["classifier"], config)}
         elif kind == "apply_preprocessor":
             collection = inputs["collection"]
+            transformed = inputs["preprocessor"].transform(collection.instances)
             outputs = {
-                "collection": LabelledCollection(
-                    inputs["preprocessor"].transform(collection.instances),
-                    collection.labels,
-                    classes=collection.classes_,
-                )
+                "collection": SimpleNamespace(instances=transformed, labels=None, classes_=None)
+                if collection.labels is None
+                else LabelledCollection(transformed, collection.labels, classes=collection.classes_)
+            }
+        elif kind == "predict_prevalence":
+            instances = inputs["collection"].instances
+            if "preprocessor" in inputs:
+                instances = inputs["preprocessor"].transform(instances)
+            estimated = inputs["quantifier"].quantify(instances)
+            classes = [str(item) for item in inputs["quantifier"].classes_]
+            outputs = {}
+            results[node_id] = {
+                "classes": classes,
+                "estimated_prevalence": dict(zip(classes, [float(v) for v in estimated])),
+                "instances": int(instances.shape[0]),
             }
         elif kind == "save_model":
             # Saved models live in the Lab's library; the script just keeps its own results.

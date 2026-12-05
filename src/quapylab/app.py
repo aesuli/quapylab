@@ -636,6 +636,20 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
             "application/vnd.quapylab.evaluation-comparison+json"
         ):
             return _comparison_csv_response(item, json.loads(content))
+        if item.kind == "prevalence-prediction" and item.media_type == (
+            "application/vnd.quapylab.prevalence-prediction+json"
+        ):
+            prediction = json.loads(content)
+            output = io.StringIO(newline="")
+            writer = csv.writer(output, lineterminator="\r\n")
+            writer.writerow(["class", "estimated_prevalence"])
+            for name, value in prediction.get("estimated_prevalence", {}).items():
+                writer.writerow([_csv_safe(name), value])
+            response = Response(output.getvalue(), mimetype="text/csv")
+            response.headers["Content-Disposition"] = (
+                f'attachment; filename="prediction-{item.sha256[:12]}.csv"'
+            )
+            return response
         if item.kind != "evaluation-result" or item.media_type != (
             "application/vnd.quapylab.evaluation-result+json"
         ):

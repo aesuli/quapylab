@@ -332,6 +332,18 @@ def default_registry() -> NodeRegistry:
                 capabilities={"fit_scope": "none"},
             ),
             NodeDefinition(
+                "predict_prevalence",
+                1,
+                "Predict prevalence",
+                "output",
+                inputs=(
+                    PortDefinition("quantifier", "fitted_quantifier"),
+                    PortDefinition("preprocessor", "preprocessor", required=False),
+                    PortDefinition("collection", labelled),
+                ),
+                capabilities={"accepts_unlabelled": True},
+            ),
+            NodeDefinition(
                 "load_model",
                 1,
                 "Load model",

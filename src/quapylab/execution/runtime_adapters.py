@@ -19,7 +19,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from quapylab.execution.preprocessing import ModelPackage, PreprocessorChain
+from quapylab.execution.preprocessing import ModelPackage, PreprocessorChain, UnlabelledCollection
 from quapylab.persistence.models import (
     Artifact,
     Dataset,
@@ -28,6 +28,7 @@ from quapylab.persistence.models import (
     NodeRun,
     Project,
     Run,
+    WorkflowRevision,
 )
 from quapylab.services.artifacts import ArtifactService
 
@@ -40,6 +41,7 @@ _SPLIT_MEDIA_TYPE = "application/vnd.quapylab.dataset-split+json"
 _PROTOCOL_MEDIA_TYPE = "application/vnd.quapylab.protocol+json"
 _TRANSFORMER_MEDIA_TYPE = "application/vnd.quapylab.sklearn-transformer+pickle"
 _MODEL_PACKAGE_MEDIA_TYPE = "application/vnd.quapylab.model-package+pickle"
+_PREDICTION_MEDIA_TYPE = "application/vnd.quapylab.prevalence-prediction+json"
 
 
 class RuntimeNodeExecutor:
@@ -58,6 +60,7 @@ class RuntimeNodeExecutor:
             ("apply_preprocessor", 1): self._apply_preprocessor,
             ("save_model", 1): self._save_model,
             ("load_model", 1): self._load_model,
+            ("predict_prevalence", 1): self._predict_prevalence,
             ("evaluation", 1): self._evaluation,
             ("app", 1): self._app,
             ("npp", 1): self._npp,
@@ -345,20 +348,84 @@ class RuntimeNodeExecutor:
         return _load_pickle(self._artifacts, artifact)
 
     def _apply_preprocessor(self, session: Session, run: Run, node: NodeRun) -> None:
-        preprocessor = self._preprocessor_input(session, run, node, "preprocessor")
-        collection = self._collection_input(session, run, node, "collection")
-        try:
-            transformed = preprocessor.transform(collection.instances)
-        except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
-            raise ValueError(
-                "The preprocessor cannot transform this data; it must have the same columns "
-                f"and form as the data the preprocessor was fitted on ({error})."
-            ) from error
-        from quapy.data.base import LabelledCollection
+        artifact = _input_artifact(session, run, node, "preprocessor")
+        preprocessor = self._load_preprocessor(artifact)
+        collection = self._collection_input(session, run, node, "collection", labelled=False)
+        instances, note = _conform_to_training(session, artifact, collection)
+        transformed = _transform(preprocessor, instances)
+        if isinstance(collection, UnlabelledCollection):
+            output: Any = UnlabelledCollection(transformed)
+        else:
+            from quapy.data.base import LabelledCollection
 
-        output = LabelledCollection(transformed, collection.labels, classes=collection.classes_)
+            output = LabelledCollection(transformed, collection.labels, classes=collection.classes_)
         node.output_artifact_ids = [self._store_materialization(session, run, node, output).id]
         _log(node, "apply_preprocessor.completed", "Applied a fitted preprocessor (no refitting).")
+        if note:
+            _log(node, "apply_preprocessor.columns", note)
+
+    def _predict_prevalence(self, session: Session, run: Run, node: NodeRun) -> None:
+        quantifier_artifact = _input_artifact(session, run, node, "quantifier")
+        quantifier = self._quantifier_input(session, run, node)
+        method = self._quantifier_method_input(session, run, node)
+        collection = self._collection_input(session, run, node, "collection", labelled=False)
+        instances = collection.instances
+        notes: list[str] = []
+        preprocessor_artifact = _optional_input_artifact(session, run, node, "preprocessor")
+        if preprocessor_artifact is not None:
+            instances, note = _conform_to_training(session, preprocessor_artifact, collection)
+            instances = _transform(self._load_preprocessor(preprocessor_artifact), instances)
+            if note:
+                notes.append(note)
+        if _has_categorical(instances) or _is_text(instances):
+            raise ValueError(
+                "The quantifier needs numeric feature vectors but receives "
+                f"{'raw text' if _is_text(instances) else 'categorical columns'}; connect the "
+                "preprocessor saved with the model to this node."
+            )
+        try:
+            estimated = [float(value) for value in quantifier.quantify(instances)]
+        except (ValueError, TypeError) as error:
+            raise ValueError(
+                "The quantifier cannot score this data; it must have the same columns as the "
+                f"data the model was trained on ({error})."
+            ) from error
+        try:
+            classes = [str(item) for item in quantifier.classes_]
+        except AttributeError:
+            classes = [str(index) for index in range(len(estimated))]
+        if len(classes) != len(estimated):
+            raise RuntimeError("Quantifier output does not match the number of classes.")
+        count = _row_count(instances)
+        prediction = {
+            "schema_version": 1,
+            "method": method,
+            "classes": classes,
+            "estimated_prevalence": dict(zip(classes, estimated, strict=True)),
+            "instances": count,
+            "model_id": quantifier_artifact.serialization.get("loaded_from_model_id"),
+            "run_id": run.id,
+        }
+        artifact = self._artifacts.create(
+            session,
+            group_id=_run_group_id(session, run),
+            producing_run_id=run.id,
+            producing_node_run_id=node.id,
+            kind="prevalence-prediction",
+            media_type=_PREDICTION_MEDIA_TYPE,
+            content=json.dumps(prediction, sort_keys=True, separators=(",", ":")).encode("utf-8"),
+            serialization={"format": "json", "schema_version": 1},
+        )
+        node.output_artifact_ids = [artifact.id]
+        pairs = zip(classes, estimated, strict=True)
+        shares = ", ".join(f"{name} {value:.1%}" for name, value in pairs)
+        _log(
+            node,
+            "predict_prevalence.completed",
+            f"Estimated class prevalence over {count} instances with {method.upper()}: {shares}.",
+        )
+        for note in notes:
+            _log(node, "predict_prevalence.columns", note)
 
     def _save_model(self, session: Session, run: Run, node: NodeRun) -> None:
         name = _config(node).get("name")
@@ -874,7 +941,19 @@ class RuntimeNodeExecutor:
             f"score {search.best_score_:.8g}.",
         )
 
-    def _collection_input(self, session: Session, run: Run, node: NodeRun, port: str) -> Any:
+    def _collection_input(
+        self, session: Session, run: Run, node: NodeRun, port: str, *, labelled: bool = True
+    ) -> Any:
+        collection = self._read_collection(session, run, node, port)
+        if labelled and isinstance(collection, UnlabelledCollection):
+            raise ValueError(
+                f"{node.node_type.replace('_', ' ').capitalize()} needs labelled data but its "
+                f"{port!r} input has no labels; use a labelled dataset (data without labels can "
+                "only be preprocessed and given to Predict prevalence)."
+            )
+        return collection
+
+    def _read_collection(self, session: Session, run: Run, node: NodeRun, port: str) -> Any:
         artifact = _input_artifact(session, run, node, port)
         if artifact.kind == "dataset-split" and artifact.media_type == _SPLIT_MEDIA_TYPE:
             return _load_split_partition(session, run, artifact, self._artifacts)
@@ -1090,9 +1169,8 @@ def _csv_labelled_collection(content: bytes, version: DatasetVersion, config: Da
         or version.ingestion_report.get("label_column")
         or next((name for name, role in roles.items() if role == "label"), None)
     )
-    if not isinstance(label_column, str) or not label_column:
-        raise ValueError("A labelled CSV/TSV dataset requires a configured label column.")
-    if label_column not in columns:
+    labelled = isinstance(label_column, str) and bool(label_column)
+    if labelled and label_column not in columns:
         raise ValueError("Dataset node label_column does not exist in the selected dataset.")
     stored = version.source.get("parse")
     filename = version.source.get("filename")
@@ -1104,10 +1182,12 @@ def _csv_labelled_collection(content: bytes, version: DatasetVersion, config: Da
     table = parse_table(content, options)
     if table.columns != columns:
         raise ValueError("Dataset source no longer matches its recorded schema.")
-    label_index = columns.index(label_column)
-    labels = [row[label_index] for row in table.rows]
-    if any(label is None for label in labels):
-        raise ValueError("Dataset labels must be present for every row.")
+    labels: list[str | None] = []
+    if labelled:
+        label_index = columns.index(str(label_column))
+        labels = [row[label_index] for row in table.rows]
+        if any(label is None for label in labels):
+            raise ValueError("Dataset labels must be present for every row.")
     try:
         import numpy as np
         from quapy.data.base import LabelledCollection
@@ -1126,11 +1206,12 @@ def _csv_labelled_collection(content: bytes, version: DatasetVersion, config: Da
                 "Text datasets require a non-label text_column from the selected dataset."
             )
         text_index = columns.index(text_column)
-        return LabelledCollection(
-            np.asarray([row[text_index] or "" for row in table.rows]),
-            np.asarray(labels),
-            classes=classes,
-        )
+        documents = np.asarray([row[text_index] or "" for row in table.rows])
+        names = [str(text_column)]
+        if not labelled:
+            return UnlabelledCollection(documents, names)
+        collection = LabelledCollection(documents, np.asarray(labels), classes=classes)
+        return _named(collection, names)
     if representation == "precomputed_matrix":
         raise ValueError("CSV/TSV sources cannot be used as precomputed matrices.")
     features = list(
@@ -1164,9 +1245,10 @@ def _csv_labelled_collection(content: bytes, version: DatasetVersion, config: Da
         ) from error
     # Categorical columns keep their string values; a categorical encoder turns them numeric.
     dtype = object if categorical else float
-    return LabelledCollection(
-        np.asarray(matrix, dtype=dtype), np.asarray(labels), classes=classes
-    )
+    values = np.asarray(matrix, dtype=dtype)
+    if not labelled:
+        return UnlabelledCollection(values, features)
+    return _named(LabelledCollection(values, np.asarray(labels), classes=classes), features)
 
 
 def _load_pickle(artifacts: ArtifactService, artifact: Artifact) -> Any:
@@ -1325,13 +1407,66 @@ def _source_dataset_version_id(session: Session, run: Run, split_node: NodeRun) 
     return version_id
 
 
+def _named(collection: Any, names: list[str]) -> Any:
+    """Remember which columns a collection's features came from (lost by sampling)."""
+    collection.feature_names = names
+    return collection
+
+
+def _transform(preprocessor: Any, instances: Any) -> Any:
+    try:
+        return preprocessor.transform(instances)
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
+        raise ValueError(
+            "The preprocessor cannot transform this data; it must have the same columns "
+            f"and form as the data the preprocessor was fitted on ({error})."
+        ) from error
+
+
+def _conform_to_training(
+    session: Session, artifact: Artifact, collection: Any
+) -> tuple[Any, str | None]:
+    """Check new data against the columns a loaded model was trained on.
+
+    Same columns in another order are reordered; missing or extra columns are refused,
+    because feeding shifted columns to a model would silently give wrong estimates.
+    """
+    instances = collection.instances
+    names = getattr(collection, "feature_names", None)
+    model_id = artifact.serialization.get("loaded_from_model_id")
+    model = session.get(Model, model_id) if isinstance(model_id, str) else None
+    datasets = model.manifest.get("datasets") if model else None
+    expected = datasets[0].get("feature_columns") if datasets and len(datasets) == 1 else None
+    if not names or not expected or list(names) == list(expected):
+        return instances, None
+    missing = [name for name in expected if name not in names]
+    extra = [name for name in names if name not in expected]
+    if missing or extra or len(instances.shape) != 2:
+        raise ValueError(
+            "The data does not have the columns the model was trained on. "
+            f"Missing: {', '.join(missing) or 'none'}; unexpected: {', '.join(extra) or 'none'}; "
+            f"expected: {', '.join(expected)}."
+        )
+    order = [list(names).index(name) for name in expected]
+    return instances[:, order], "Reordered the columns to match the model's training order."
+
+
 def _model_manifest(
     session: Session, run: Run, name: str, method: str, kinds: list[str], classes: list[str]
 ) -> dict[str, Any]:
     """Describe what a saved model was trained on, so it can be inspected and reused safely."""
     bindings = run.environment.get("dataset_version_bindings", {})
+    revision = session.get(WorkflowRevision, run.workflow_revision_id)
+    node_configs = {
+        item.get("id"): item.get("config") or {}
+        for item in (revision.graph.get("nodes", []) if revision else [])
+    }
     datasets: list[dict[str, Any]] = []
-    for version_id in dict.fromkeys(bindings.values() if isinstance(bindings, dict) else []):
+    by_version = {
+        version_id: node_configs.get(node_id, {})
+        for node_id, version_id in (bindings.items() if isinstance(bindings, dict) else [])
+    }
+    for version_id in by_version:
         version = session.get(DatasetVersion, version_id)
         if version is None:
             continue
@@ -1343,6 +1478,7 @@ def _model_manifest(
                 "representation": version.schema.get("representation"),
                 "label_column": version.ingestion_report.get("label_column"),
                 "parse": version.source.get("parse"),
+                "feature_columns": _training_features(version, by_version[version_id]),
                 "columns": [
                     {"name": item.get("name"), "type": item.get("type"), "role": item.get("role")}
                     for item in version.schema.get("columns", [])
@@ -1366,6 +1502,29 @@ def _model_manifest(
         "datasets": datasets,
         "libraries": libraries,
     }
+
+
+def _training_features(version: DatasetVersion, config: dict[str, Any]) -> list[str] | None:
+    """The input columns a dataset node feeds to models, in order (None for QuaPy data)."""
+    if version.source.get("provider") == "quapy":
+        return None
+    columns = version.schema.get("columns", [])
+    roles = {item["name"]: item.get("role") for item in columns}
+    label = config.get("label_column") or version.ingestion_report.get("label_column")
+    representation = config.get("representation") or version.schema.get("representation")
+    if representation == "text":
+        text = config.get("text_column") or next(
+            (name for name, role in roles.items() if role == "text"), None
+        )
+        return [text] if text else None
+    selected = config.get("feature_columns")
+    if selected:
+        return [str(name) for name in selected]
+    return [
+        name
+        for name, role in roles.items()
+        if name != label and role in {"feature", "categorical", None}
+    ]
 
 
 def _library_drift(trained: dict[str, Any], environment: dict[str, Any]) -> str:
