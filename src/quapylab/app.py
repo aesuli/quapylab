@@ -31,6 +31,7 @@ from quapylab.services.authentication import (
 )
 from quapylab.services.authorization import AuthorizationError
 from quapylab.services.datasets import DatasetService
+from quapylab.services.demo import DemoService
 from quapylab.services.graph_validation import (
     GraphValidationError,
     check_representations,
@@ -96,6 +97,9 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
     app.extensions["quapylab.artifacts"] = artifacts
     app.extensions["quapylab.datasets"] = DatasetService(artifacts)
     app.extensions["quapylab.models"] = ModelService()
+    app.extensions["quapylab.demo"] = DemoService(
+        app.extensions["quapylab.datasets"], app.extensions["quapylab.node_registry"]
+    )
     app.extensions["quapylab.portability"] = PortabilityService(artifacts)
     if not config or "SESSION_COOKIE_SECURE" not in config:
         app.config["SESSION_COOKIE_SECURE"] = not app.config.get("TESTING", False)
@@ -475,6 +479,13 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
                 session, actor=g.actor, group_id=group_id, name=name, description=description
             )
             session.flush()
+            return jsonify(project_json(project)), 201
+
+    @app.post("/api/v1/groups/<group_id>/projects/demo")
+    def create_demo_project(group_id: str) -> tuple[Any, int]:
+        service: DemoService = app.extensions["quapylab.demo"]
+        with database.transaction() as session:
+            project = service.create(session, actor=g.actor, group_id=group_id)
             return jsonify(project_json(project)), 201
 
     @app.route("/api/v1/projects/<project_id>", methods=["GET", "PATCH", "DELETE"])

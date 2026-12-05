@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { addEdge, Background, Connection, Controls, Edge, Node, ReactFlow, useEdgesState, useNodesState } from "@xyflow/react";
+import { addEdge, Background, Connection, Controls, Edge, Node, ReactFlow, ReactFlowInstance, useEdgesState, useNodesState } from "@xyflow/react";
 import { Menu, MenuFile, MenuHeading, MenuItem, MenuSeparator } from "./Menu";
 import { api, datasetOutputs, headers, sortPaletteDefinitions, value, visibleProperty } from "./editorApi";
 import type { Comparison, RunPage, Data, Dataset, DatasetVersion, Definition, EditorSnapshot, Graph, NativeDownloadApi, NodeRun, Revision, Run, RunStatus, SavedModel, Session, Source, Workflow } from "./editorTypes";
@@ -55,6 +55,17 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
   const signature = useMemo(() => signatureOf(nodes, edges), [nodes, edges]);
   const dirty = signature !== baseline;
   const loadingDatasetVersions = useRef(new Set<string>());
+  const canvas = useRef<ReactFlowInstance<Node<Data>, Edge> | null>(null);
+  /** Frame the whole workflow once its nodes have been measured. */
+  const showAll = useCallback(() => {
+    window.setTimeout(() => {
+      try {
+        void canvas.current?.fitView({ maxZoom: 1, padding: 0.2 });
+      } catch {
+        /* not measurable (e.g. a hidden or test canvas) */
+      }
+    }, 120);
+  }, []);
   const definitionFor = useCallback((node: Node<Data>) => definitions.find((item) => item.type === node.data.nodeType), [definitions]);
   const refreshDatasets = useCallback(async () => {
     setDatasets((await api<{ items: Dataset[] }>(`/api/v1/projects/${projectId}/datasets`)).items);
@@ -74,8 +85,9 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
       setNodes(flow.nodes);
       setEdges(flow.edges);
       setBaseline(signatureOf(flow.nodes, flow.edges));
+      showAll();
     },
-    [definitions, setEdges, setNodes, workflows],
+    [definitions, setEdges, setNodes, showAll, workflows],
   );
   const select = useCallback(
     async (workflow: Workflow, available = definitions) => {
@@ -86,8 +98,9 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
       setNodes(flow.nodes);
       setEdges(flow.edges);
       setBaseline(signatureOf(flow.nodes, flow.edges));
+      showAll();
     },
-    [definitions, setEdges, setNodes],
+    [definitions, setEdges, setNodes, showAll],
   );
   useEffect(() => {
     void Promise.all([api<{ items: Definition[] }>("/api/v1/node-types"), api<{ items: Workflow[] }>(`/api/v1/projects/${projectId}/workflows`), api<RunPage>(`/api/v1/projects/${projectId}/runs`), refreshDatasets()])
@@ -950,7 +963,11 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
             elementsSelectable={editable}
             fitView
             fitViewOptions={{ maxZoom: 1, padding: 0.2 }}
+            minZoom={0.2}
             maxZoom={1.5}
+            onInit={(instance) => {
+              canvas.current = instance;
+            }}
           >
             <Background />
             <Controls />

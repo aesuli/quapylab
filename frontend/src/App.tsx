@@ -476,6 +476,7 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
   const [membersOpen, setMembersOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [projectName, setProjectName] = useState("");
+  const [creatingDemo, setCreatingDemo] = useState(false);
   const [groupName, setGroupName] = useState("");
   const active = useMemo(() => groups.find((group) => group.id === activeId), [groups, activeId]);
   const reloadGroups = async () => {
@@ -595,6 +596,22 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
       setError(errorText(reason, "Could not delete project."));
     }
   }
+  async function createDemo() {
+    setCreatingDemo(true);
+    setError(null);
+    try {
+      const project = await request<Project>(`/api/v1/groups/${activeId}/projects/demo`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...csrf(session) },
+      });
+      setProjects((current) => [...current, project].sort((a, b) => a.name.localeCompare(b.name)));
+      setSelectedProject(project);
+    } catch (reason) {
+      setError(errorText(reason, "Could not create the demo project."));
+    } finally {
+      setCreatingDemo(false);
+    }
+  }
   async function importProject(file: File) {
     try {
       const document = JSON.parse(await file.text()) as object;
@@ -704,6 +721,9 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
             {canCreate && (
               <Menu label="+ New" ariaLabel="Create or import project" align="end" className="menu-trigger--primary">
                 <MenuItem onSelect={() => setCreating(true)}>New project…</MenuItem>
+                <MenuItem disabled={creatingDemo} onSelect={() => void createDemo()}>
+                  Create demo project
+                </MenuItem>
                 <MenuFile accept=".json,application/json" onFile={(file) => void importProject(file)}>
                   Import project…
                 </MenuFile>
@@ -715,6 +735,11 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
               <input autoFocus aria-label="Project name" placeholder="Project name" value={projectName} onChange={(e) => setProjectName(e.target.value)} />
               <button>Create</button>
             </form>
+          )}
+          {creatingDemo && (
+            <p className="muted" role="status">
+              Preparing the demo: fetching public QuaPy datasets (downloaded the first time) and building four workflows…
+            </p>
           )}
           {error && <Notice dismiss={() => setError(null)}>{error}</Notice>}
           <nav aria-label="Projects" className="project-list">
