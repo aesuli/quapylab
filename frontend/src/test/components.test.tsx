@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { roleProblems } from "../DatasetImport";
+import { datasetFieldApplies } from "../Inspector";
 import { Menu, MenuItem } from "../Menu";
 import { RunPanel } from "../RunPanels";
 import { ThemeSwitcher } from "../theme";
@@ -159,5 +160,19 @@ describe("roleProblems", () => {
 
   it("notes, without blocking, that a dataset has no label", () => {
     expect(roleProblems([col("x", "number", "feature")])).toEqual([expect.stringMatching(/^No label/)]);
+  });
+});
+
+describe("datasetFieldApplies", () => {
+  it("offers no column mapping for QuaPy datasets, whatever their representation", () => {
+    for (const field of ["label_column", "text_column", "feature_columns", "representation"])
+      expect(datasetFieldApplies(field, "text", true)).toBe(false);
+    expect(datasetFieldApplies("dataset_version_id", "text", true)).toBe(true);
+  });
+
+  it("keeps the label and text columns for imported text files", () => {
+    expect(datasetFieldApplies("label_column", "text")).toBe(true);
+    expect(datasetFieldApplies("text_column", "text")).toBe(true);
+    expect(datasetFieldApplies("feature_columns", "text")).toBe(false);
   });
 });

@@ -286,7 +286,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
         current.map((node) => {
           if (node.id !== nodeId || node.data.config.dataset_version_id !== versionId) return node;
           const config: Record<string, unknown> = { dataset_version_id: versionId, representation };
-          if (representation !== "precomputed_matrix") {
+          if (representation !== "precomputed_matrix" && version.source?.provider !== "quapy") {
             if (label) config.label_column = label;
             if (representation === "text" && text) config.text_column = text;
             if (representation === "tabular" && features.length) config.feature_columns = features;

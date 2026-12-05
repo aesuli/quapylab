@@ -27,7 +27,9 @@ export function GenericPropertyInput({ property, current, editable, required, ch
 
 
 /** Column mapping only makes sense for the representations that have named columns. */
-function datasetFieldApplies(name: string, representation: string): boolean {
+export function datasetFieldApplies(name: string, representation: string, fromQuapy = false): boolean {
+  // QuaPy datasets arrive with labels and splits built in: there is nothing to map.
+  if (fromQuapy) return name === "dataset_version_id";
   if (representation === "precomputed_matrix") return !["feature_columns", "label_column", "text_column"].includes(name);
   if (representation === "text") return name !== "feature_columns";
   return name !== "text_column";
@@ -37,16 +39,20 @@ export function Inspector({ node, definition, version, datasets, editable, chang
   const config = node.data.config;
   const representation = value(config.representation || "tabular");
   const columns = version?.schema.columns || [];
+  const fromQuapy = version?.source?.provider === "quapy";
   return (
     <aside className="node-inspector" aria-label="Node configuration">
       <p className="eyebrow">Node settings</p>
       <h2>{definition.title}</h2>
       {definition.type === "dataset" && version && <DatasetSummary version={version} />}
+      {definition.type === "dataset" && fromQuapy && (
+        <p className="muted">Labels, training/test split and representation come from the QuaPy dataset; no column mapping is needed.</p>
+      )}
       {Object.entries(definition.config_schema.properties || {}).length ? (
         <div className="inspector-fields">
           {Object.entries(definition.config_schema.properties || {})
             .filter(([name]) => visibleProperty(definition, name, config))
-            .filter(([name]) => definition.type !== "dataset" || datasetFieldApplies(name, representation))
+            .filter(([name]) => definition.type !== "dataset" || datasetFieldApplies(name, representation, fromQuapy))
             .map(([name, property]) => (
               <label key={name}>
                 {property.title || name}
@@ -73,7 +79,7 @@ export function Inspector({ node, definition, version, datasets, editable, chang
                 ) : definition.type === "dataset" && name === "label_column" ? (
                   <select disabled={!editable || !version || representation === "precomputed_matrix"} value={value(config[name])} onChange={(e) => change(name, e.target.value)}>
                     <option value="">Select a target column</option>
-                    {columns.map((column) => (
+                    {columns.filter((column) => column.name !== config.text_column).map((column) => (
                       <option key={column.name} value={column.name}>
                         {column.name} ({column.type}){column.role ? ` · ${column.role}` : ""}
                       </option>
