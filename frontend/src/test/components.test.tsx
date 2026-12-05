@@ -26,6 +26,7 @@ const node = (over: Partial<NodeRun> = {}): NodeRun => ({
   logs: [{ timestamp: "t", level: "info", event: "done", message: "finished ok" }],
   error: null,
   output_artifact_ids: ["a1"],
+  outputs: [{ id: "a1", kind: "evaluation-result", media_type: "application/vnd.quapylab.evaluation-result+json", size_bytes: 2048 }],
   ...over,
 });
 function panel(over: Partial<Parameters<typeof RunPanel>[0]> = {}) {
@@ -71,16 +72,43 @@ describe("RunPanel", () => {
 
   it("downloads artifacts, with CSV export for evaluations", async () => {
     const props = panel();
-    await userEvent.click(screen.getByRole("button", { name: /download evaluation output 1/i }));
+    expect(screen.getByText("Evaluation result")).toBeInTheDocument();
+    expect(screen.getByText("JSON · 2.0 KB")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Download JSON" }));
     expect(props.download).toHaveBeenCalledWith("a1", false);
     await userEvent.click(screen.getByRole("button", { name: "Export CSV" }));
     expect(props.download).toHaveBeenCalledWith("a1", true);
   });
 
   it("opens the comparison view only for comparison nodes", async () => {
-    const props = panel({ nodes: [node({ node_type: "comparison", node_id: "cmp" })] });
+    const props = panel({
+      nodes: [
+        node({
+          node_type: "comparison",
+          node_id: "cmp",
+          outputs: [{ id: "a1", kind: "evaluation-comparison", media_type: "application/vnd.quapylab.evaluation-comparison+json", size_bytes: 10 }],
+        }),
+      ],
+    });
     await userEvent.click(screen.getByRole("button", { name: "View comparison" }));
     expect(props.viewComparison).toHaveBeenCalledWith("a1");
+  });
+
+  it("keeps intermediate outputs folded and labels pickles with a warning", async () => {
+    panel({
+      nodes: [
+        node({
+          node_type: "fit_quantifier",
+          node_id: "fit",
+          outputs: [{ id: "q1", kind: "quapy-quantifier", media_type: "application/vnd.quapylab.quapy-quantifier+pickle", size_bytes: 3 * 1024 * 1024 }],
+        }),
+      ],
+    });
+    expect(screen.getByText("Intermediate outputs (1)")).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Download pickle" });
+    expect(button).toHaveAttribute("title", expect.stringMatching(/only load files you produced/));
+    expect(screen.queryByRole("button", { name: "Export CSV" })).toBeNull();
+    expect(screen.getByText("pickle · 3.0 MB")).toBeInTheDocument();
   });
 
   it("offers older runs only when more history exists", async () => {

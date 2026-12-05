@@ -1,4 +1,6 @@
-import type { Comparison, NodeRun, Run } from "./editorTypes";
+import { describeArtifact } from "./artifacts";
+import type { ArtifactAction, ArtifactView } from "./artifacts";
+import type { ArtifactSummary, Comparison, NodeRun, Run } from "./editorTypes";
 
 export function ComparisonPanel({ comparison, close }: { comparison: Comparison; close: () => void }) {
   const primary = comparison.rankings.mae || [];
@@ -48,6 +50,10 @@ export function ComparisonPanel({ comparison, close }: { comparison: Comparison;
 
 export function RunPanel({ run, history, hasMore = false, loadingMore = false, loadMore = () => {}, nodes, editable, choose, cancel, download, viewComparison, close }: { run: Run; history: Run[]; hasMore?: boolean; loadingMore?: boolean; loadMore?: () => void; nodes: NodeRun[]; editable: boolean; choose: (run: Run) => void; cancel: () => void; download: (artifactId: string, csv: boolean) => void; viewComparison: (artifactId: string) => void; close: () => void }) {
   const active = ["queued", "preparing", "running", "cancelling"].includes(run.status);
+  const act = (artifactId: string, action: ArtifactAction["key"]) => {
+    if (action === "view-comparison") viewComparison(artifactId);
+    else download(artifactId, action === "csv");
+  };
   return (
     <section className="run-panel" aria-live="polite">
       <div className="run-panel__heading">
@@ -87,8 +93,7 @@ export function RunPanel({ run, history, hasMore = false, loadingMore = false, l
       <div className="run-nodes">
         {nodes.map((node) => {
           const lastLog = node.logs.at(-1);
-          const evaluation = node.node_type === "evaluation" || node.node_type === "protocol_evaluation";
-          return (
+                    return (
             <article key={node.id} className="run-node">
               <div>
                 <strong>{node.node_id}</strong>
@@ -96,27 +101,7 @@ export function RunPanel({ run, history, hasMore = false, loadingMore = false, l
               </div>
               {lastLog && <p>{lastLog.message}</p>}
               {node.error?.message && <p className="run-error">{node.error.message}</p>}
-              {node.output_artifact_ids.length > 0 && (
-                <div className="artifact-links">
-                  {node.output_artifact_ids.map((artifactId, index) => (
-                    <span key={artifactId}>
-                      {node.node_type === "comparison" && index === 0 && (
-                        <button className="artifact-action" onClick={() => viewComparison(artifactId)}>
-                          View comparison
-                        </button>
-                      )}
-                      <button className="artifact-action" onClick={() => download(artifactId, false)}>
-                        Download {node.node_type} output {index + 1}
-                      </button>
-                      {(evaluation || (node.node_type === "comparison" && index === 0)) && (
-                        <button className="artifact-action" onClick={() => download(artifactId, true)}>
-                          Export CSV
-                        </button>
-                      )}
-                    </span>
-                  ))}
-                </div>
-              )}
+              <NodeOutputs outputs={node.outputs} act={act} />
             </article>
           );
         })}
@@ -125,3 +110,50 @@ export function RunPanel({ run, history, hasMore = false, loadingMore = false, l
   );
 }
 
+
+function ArtifactRow({ view, act }: { view: ArtifactView; act: (artifactId: string, action: ArtifactAction["key"]) => void }) {
+  return (
+    <li className="artifact-row">
+      <span className="artifact-row__name">
+        {view.title}
+        <small>{view.detail}</small>
+      </span>
+      <span className="artifact-row__actions">
+        {view.actions.map((action) => (
+          <button key={action.key} className="artifact-action" title={action.title} onClick={() => act(view.id, action.key)}>
+            {action.label}
+          </button>
+        ))}
+      </span>
+    </li>
+  );
+}
+
+/** A node's results first; intermediate artifacts (specs, splits, fitted models) stay folded away. */
+export function NodeOutputs({ outputs, act }: { outputs: ArtifactSummary[]; act: (artifactId: string, action: ArtifactAction["key"]) => void }) {
+  if (!outputs.length) return null;
+  const views = outputs.map(describeArtifact);
+  const results = views.filter((view) => view.primary);
+  const intermediate = views.filter((view) => !view.primary);
+  return (
+    <div className="artifact-links">
+      {results.length > 0 && (
+        <ul className="artifact-list">
+          {results.map((view) => (
+            <ArtifactRow key={view.id} view={view} act={act} />
+          ))}
+        </ul>
+      )}
+      {intermediate.length > 0 && (
+        <details className="artifact-intermediate" open={results.length === 0}>
+          <summary>Intermediate outputs ({intermediate.length})</summary>
+          <ul className="artifact-list">
+            {intermediate.map((view) => (
+              <ArtifactRow key={view.id} view={view} act={act} />
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}

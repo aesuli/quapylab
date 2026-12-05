@@ -20,7 +20,7 @@ from quapylab.config import ApplicationConfig, DeploymentMode
 from quapylab.domain.actor import desktop_actor
 from quapylab.nodes.registry import default_registry
 from quapylab.persistence.database import Database
-from quapylab.persistence.models import MembershipRole, User, WebSession
+from quapylab.persistence.models import Artifact, MembershipRole, User, WebSession
 from quapylab.services.artifacts import ArtifactService, LocalArtifactStore
 from quapylab.services.authentication import (
     AuthenticationError,
@@ -761,7 +761,18 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
         service: RunService = app.extensions["quapylab.runs"]
         with database.transaction() as session:
             nodes = service.list_nodes(session, actor=g.actor, run_id=run_id)
-            return jsonify({"items": [node_run_json(item) for item in nodes]}), 200
+            ids = [artifact_id for item in nodes for artifact_id in item.output_artifact_ids]
+            artifacts = (
+                {
+                    item.id: item
+                    for item in session.scalars(select(Artifact).where(Artifact.id.in_(ids)))
+                }
+                if ids
+                else {}
+            )
+            return jsonify(
+                {"items": [node_run_json(item, artifacts) for item in nodes]}
+            ), 200
 
     @app.post("/api/v1/projects/<project_id>/workflows")
     def create_workflow(project_id: str) -> tuple[Any, int]:
@@ -1026,7 +1037,7 @@ def _artifact_filename(artifact: Any) -> str:
         "text/csv": "csv",
         "text/tab-separated-values": "tsv",
         "text/html": "html",
-    }.get(artifact.media_type, "bin")
+    }.get(artifact.media_type) or ("pkl" if artifact.media_type.endswith("+pickle") else "bin")
     return f"{artifact.kind}-{artifact.sha256[:12]}.{extension}"
 
 
@@ -1146,7 +1157,7 @@ def run_json(run: Any) -> dict[str, Any]:
     }
 
 
-def node_run_json(node: Any) -> dict[str, Any]:
+def node_run_json(node: Any, artifacts: dict[str, Any] | None = None) -> dict[str, Any]:
     duration = None
     if node.started_at is not None and node.ended_at is not None:
         duration = (node.ended_at - node.started_at).total_seconds()
@@ -1163,6 +1174,16 @@ def node_run_json(node: Any) -> dict[str, Any]:
         "logs": node.logs,
         "error": node.error,
         "output_artifact_ids": node.output_artifact_ids,
+        "outputs": [
+            {
+                "id": artifact.id,
+                "kind": artifact.kind,
+                "media_type": artifact.media_type,
+                "size_bytes": artifact.size_bytes,
+            }
+            for artifact_id in node.output_artifact_ids
+            if (artifact := (artifacts or {}).get(artifact_id)) is not None
+        ],
     }
 
 

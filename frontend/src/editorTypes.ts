@@ -79,6 +79,7 @@ export type Run = {
   cancelled_at: string | null;
 };
 export type RunPage = { items: Run[]; next_cursor: string | null };
+export type ArtifactSummary = { id: string; kind: string; media_type: string; size_bytes: number };
 export type NodeRun = {
   id: string;
   node_id: string;
@@ -87,6 +88,7 @@ export type NodeRun = {
   logs: { timestamp: string; level: string; event: string; message: string }[];
   error: { message?: string } | null;
   output_artifact_ids: string[];
+  outputs: ArtifactSummary[];
 };
 export type Revision = { id: string; workflow_id: string; graph: Graph };
 export type Data = {

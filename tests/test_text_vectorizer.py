@@ -238,3 +238,17 @@ def protocol_graph(version_id: str) -> dict[str, Any]:
 def test_sparse_vectorized_text_supports_protocol_evaluation(tmp_path: Path) -> None:
     _, status, nodes, _ = run_workflow(tmp_path, protocol_graph)
     assert status == "succeeded", [n for n in nodes if n["state"] == "failed"]
+
+
+def test_run_nodes_describe_their_output_artifacts(tmp_path: Path) -> None:
+    _, status, nodes, _ = run_workflow(
+        tmp_path, lambda version_id: text_graph(version_id, vectorizer=True)
+    )
+    assert status == "succeeded", nodes
+    for node in nodes:
+        assert [item["id"] for item in node["outputs"]] == node["output_artifact_ids"]
+    evaluation = next(node for node in nodes if node["node_type"] == "evaluation")
+    assert evaluation["outputs"][0]["kind"] == "evaluation-result"
+    assert evaluation["outputs"][0]["size_bytes"] > 0
+    fit = next(node for node in nodes if node["node_type"] == "fit_quantifier")
+    assert fit["outputs"][0]["media_type"].endswith("+pickle")
