@@ -50,7 +50,7 @@ testpaths = ["tests"]
 markers = ["e2e: browser-level tests; run with `pytest -m e2e`"]
 
 [tool.ruff]
-extend-exclude = [".bootstrap", ".uv-python", ".venv"]
+extend-exclude = [".uv-python", ".venv"]
 line-length = 100
 target-version = "py311"
 
