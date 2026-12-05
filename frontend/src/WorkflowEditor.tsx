@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { addEdge, Background, Connection, Controls, Edge, Node, ReactFlow, useEdgesState, useNodesState } from "@xyflow/react";
 import { Menu, MenuFile, MenuHeading, MenuItem, MenuSeparator } from "./Menu";
 import { api, datasetOutputs, headers, sortPaletteDefinitions, value, visibleProperty } from "./editorApi";
 import type { Comparison, RunPage, Data, Dataset, DatasetVersion, Definition, EditorSnapshot, Graph, NativeDownloadApi, NodeRun, Revision, Run, RunStatus, Session, Source, Workflow } from "./editorTypes";
 import { DatasetImport } from "./DatasetImport";
+import { useDialogs } from "./Dialogs";
+import { EMPTY_SIGNATURE, graphToFlow, signatureOf } from "./graphFlow";
 import { datasetFacts, DatasetSummary } from "./DatasetViews";
 import { Inspector } from "./Inspector";
 import { LabNode } from "./LabNode";
@@ -45,6 +47,10 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
   const [redoStack, setRedoStack] = useState<EditorSnapshot[]>([]);
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [datasetVersions, setDatasetVersions] = useState<Record<string, DatasetVersion>>({});
+  const { askName, askConfirm, dialog, open: dialogOpen } = useDialogs();
+  const [baseline, setBaseline] = useState(EMPTY_SIGNATURE);
+  const signature = useMemo(() => signatureOf(nodes, edges), [nodes, edges]);
+  const dirty = signature !== baseline;
   const loadingDatasetVersions = useRef(new Set<string>());
   const definitionFor = useCallback((node: Node<Data>) => definitions.find((item) => item.type === node.data.nodeType), [definitions]);
   const refreshDatasets = useCallback(async () => {
@@ -58,34 +64,10 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
       setSelectedId(null);
       setRun(selectedRun);
       setNodeRuns(runNodes.items);
-      setNodes(
-        revision.graph.nodes.map((item, index) => {
-          const definition = availableDefinitions.find((candidate) => candidate.type === item.type && candidate.version === item.version);
-          return {
-            id: item.id,
-            type: "lab",
-            position: item.position || { x: 70 + index * 240, y: 120 },
-            data: {
-              label: definition?.title || item.type,
-              nodeType: item.type,
-              version: item.version,
-              config: item.config,
-              inputs: definition?.inputs || [],
-              outputs: item.type === "dataset" ? datasetOutputs(definition, undefined) : definition?.outputs || [],
-              runState: runNodes.items.find((node) => node.node_id === item.id)?.state,
-            },
-          };
-        }),
-      );
-      setEdges(
-        revision.graph.edges.map((edge) => ({
-          id: edge.id,
-          source: edge.source,
-          target: edge.target,
-          sourceHandle: edge.source_port,
-          targetHandle: edge.target_port,
-        })),
-      );
+      const flow = graphToFlow(revision.graph, availableDefinitions, runNodes.items);
+      setNodes(flow.nodes);
+      setEdges(flow.edges);
+      setBaseline(signatureOf(flow.nodes, flow.edges));
     },
     [definitions, setEdges, setNodes, workflows],
   );
@@ -94,33 +76,10 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
       const revision = await api<{ graph: Graph }>(`/api/v1/workflow-revisions/${workflow.draft_revision_id}`);
       setActive(workflow);
       setSelectedId(null);
-      setNodes(
-        revision.graph.nodes.map((item, index) => {
-          const definition = available.find((candidate) => candidate.type === item.type && candidate.version === item.version);
-          return {
-            id: item.id,
-            type: "lab",
-            position: item.position || { x: 70 + index * 240, y: 120 },
-            data: {
-              label: definition?.title || item.type,
-              nodeType: item.type,
-              version: item.version,
-              config: item.config,
-              inputs: definition?.inputs || [],
-              outputs: item.type === "dataset" ? datasetOutputs(definition, undefined) : definition?.outputs || [],
-            },
-          };
-        }),
-      );
-      setEdges(
-        revision.graph.edges.map((edge) => ({
-          id: edge.id,
-          source: edge.source,
-          target: edge.target,
-          sourceHandle: edge.source_port,
-          targetHandle: edge.target_port,
-        })),
-      );
+      const flow = graphToFlow(revision.graph, available);
+      setNodes(flow.nodes);
+      setEdges(flow.edges);
+      setBaseline(signatureOf(flow.nodes, flow.edges));
     },
     [definitions, setEdges, setNodes],
   );
@@ -339,9 +298,30 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
     setEdges((current) => current.filter((edge) => edge.id !== selectedEdgeId));
     setSelectedEdgeId(null);
   }
+  async function discardable(): Promise<boolean> {
+    return !dirty || askConfirm("Discard unsaved changes?", "This workflow has changes that were not saved. Continue and lose them?", "Discard changes", true);
+  }
+  async function openWorkflow(id: string) {
+    if (id === (active?.id ?? "") || !(await discardable())) return;
+    const item = workflows.find((workflow) => workflow.id === id);
+    if (item) {
+      await select(item);
+      return;
+    }
+    setActive(null);
+    setNodes([]);
+    setEdges([]);
+    setBaseline(EMPTY_SIGNATURE);
+    setSelectedId(null);
+    setSelectedEdgeId(null);
+  }
+  async function openRun(selectedRun: Run) {
+    if (!(await discardable())) return;
+    await loadRun(selectedRun);
+  }
   async function renameWorkflow() {
     if (!active) return;
-    const name = window.prompt("Workflow name", active.name)?.trim();
+    const name = (await askName("Rename workflow", active.name, "Rename"))?.trim();
     if (!name) return;
     try {
       const updated = await api<Workflow>(`/api/v1/workflows/${active.id}`, {
@@ -357,8 +337,8 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
   }
   async function duplicateWorkflow() {
     if (!active) return;
-    const name = window.prompt("Name for the duplicate", `${active.name} copy`)?.trim();
-    if (!name) return;
+    const name = (await askName("Duplicate workflow", `${active.name} copy`, "Duplicate"))?.trim();
+    if (!name || !(await discardable())) return;
     try {
       const duplicate = await api<Workflow>(`/api/v1/workflows/${active.id}/duplicate`, {
         method: "POST",
@@ -372,7 +352,9 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
     }
   }
   async function deleteWorkflow() {
-    if (!active || !window.confirm(`Delete workflow “${active.name}”? Its immutable revisions and run evidence will be retained.`)) return;
+    if (!active) return;
+    const confirmed = await askConfirm("Delete workflow", `Delete workflow “${active.name}”? Its immutable revisions and run evidence will be retained.`, "Delete", true);
+    if (!confirmed) return;
     try {
       await api<void>(`/api/v1/workflows/${active.id}`, {
         method: "DELETE",
@@ -383,6 +365,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
       setActive(null);
       setNodes([]);
       setEdges([]);
+      setBaseline(EMPTY_SIGNATURE);
       setSelectedId(null);
       if (remaining[0]) await select(remaining[0]);
     } catch (reason) {
@@ -390,6 +373,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
     }
   }
   async function importWorkflow(file: File) {
+    if (!(await discardable())) return;
     try {
       const document = JSON.parse(await file.text()) as object;
       const imported = await api<Workflow>(`/api/v1/projects/${projectId}/workflows/import`, {
@@ -404,7 +388,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
     }
   }
   async function deleteDataset(dataset: Dataset) {
-    if (!window.confirm(`Delete dataset “${dataset.name}”? Existing run evidence will be retained.`)) return;
+    if (!(await askConfirm("Delete dataset", `Delete dataset “${dataset.name}”? Existing run evidence will be retained.`, "Delete", true))) return;
     try {
       await api<void>(`/api/v1/datasets/${dataset.id}`, {
         method: "DELETE",
@@ -493,11 +477,12 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
           body: JSON.stringify({ graph }),
         });
         const workflow = { ...active, draft_revision_id: revision.id };
+        setBaseline(signature);
         setActive(workflow);
         setWorkflows((current) => current.map((item) => (item.id === workflow.id ? workflow : item)));
         return workflow;
       }
-      const name = window.prompt("Workflow name", "Untitled workflow");
+      const name = await askName("Name this workflow", "Untitled workflow", "Save");
       if (!name) return null;
       const workflow = await api<Workflow>(`/api/v1/projects/${projectId}/workflows`, {
         method: "POST",
@@ -506,6 +491,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
       });
       setWorkflows((current) => [...current, workflow]);
       setActive(workflow);
+      setBaseline(signature);
       return workflow;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save workflow.");
@@ -621,6 +607,50 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
       setError(reason instanceof Error ? reason.message : "Could not export workflow.");
     }
   }
+  const runActive = run !== null && ["queued", "preparing", "running", "cancelling"].includes(run.status);
+  const canRun = editable && !saving && !running && !runActive;
+  const modifier = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform) ? "⌘" : "Ctrl+";
+  const shortcuts = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  shortcuts.current = (event) => {
+    if (dialogOpen || importFile) return;
+    const target = event.target as HTMLElement | null;
+    const typing = !!target && (target.matches("input, textarea, select") || target.isContentEditable);
+    const mod = event.ctrlKey || event.metaKey;
+    const key = event.key.toLowerCase();
+    if (mod && key === "s") {
+      event.preventDefault();
+      if (editable && !saving && !running) void save();
+    } else if (mod && event.key === "Enter") {
+      event.preventDefault();
+      if (canRun) void startRun();
+    } else if (typing || !editable) {
+      return;
+    } else if (mod && key === "z") {
+      event.preventDefault();
+      if (event.shiftKey) redo();
+      else undo();
+    } else if (mod && key === "y") {
+      event.preventDefault();
+      redo();
+    } else if (key === "delete" || key === "backspace") {
+      if (selectedEdgeId) removeSelectedEdge();
+      else if (selectedId) removeSelectedNode();
+    }
+  };
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => shortcuts.current(event);
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
   const source = sources.find((item) => item.id === sourceId);
   return (
     <section className="editor-panel">
@@ -630,10 +660,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
             className="workflow-select"
             aria-label="Workflow"
             value={active?.id || ""}
-            onChange={(e) => {
-              const item = workflows.find((workflow) => workflow.id === e.target.value);
-              if (item) void select(item);
-            }}
+            onChange={(e) => void openWorkflow(e.target.value)}
           >
             <option value="">New workflow</option>
             {workflows.map((item) => (
@@ -687,10 +714,10 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
         </div>
         <span className="toolbar-separator" aria-hidden="true" />
         <div className="toolbar-group toolbar-group--tight">
-          <button className="tool-button" aria-label="Undo" title="Undo" disabled={!editable || undoStack.length === 0} onClick={undo}>
+          <button className="tool-button" aria-label="Undo" title={`Undo (${modifier}Z)`} disabled={!editable || undoStack.length === 0} onClick={undo}>
             ↶
           </button>
-          <button className="tool-button" aria-label="Redo" title="Redo" disabled={!editable || redoStack.length === 0} onClick={redo}>
+          <button className="tool-button" aria-label="Redo" title={`Redo (${modifier}Shift+Z)`} disabled={!editable || redoStack.length === 0} onClick={redo}>
             ↷
           </button>
           <button disabled={!editable || nodes.length === 0} onClick={autoLayout}>
@@ -709,10 +736,15 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
             Seed
             <input disabled={!editable || running} type="number" step="1" value={seed} onChange={(e) => setSeed(Number(e.target.value))} />
           </label>
-          <button disabled={!editable || saving || running} onClick={() => void save()}>
+          {(dirty || active) && (
+            <span className={`save-state${dirty ? " save-state--dirty" : ""}`} role="status">
+              {dirty ? "● Unsaved changes" : "Saved"}
+            </span>
+          )}
+          <button disabled={!editable || saving || running} title={`Validate & save (${modifier}S)`} onClick={() => void save()}>
             {saving && !running ? "Saving…" : "Validate & save"}
           </button>
-          <button className="run-button" disabled={!editable || saving || running || (run !== null && ["queued", "preparing", "running", "cancelling"].includes(run.status))} onClick={() => void startRun()}>
+          <button className="run-button" disabled={!canRun} title={`Save & run (${modifier}Enter)`} onClick={() => void startRun()}>
             {running ? "Starting…" : "▶ Save & run"}
           </button>
         </div>
@@ -855,7 +887,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
           }}
         />
       )}
-      {run && runOpen && <RunPanel run={run} history={runHistory} hasMore={runCursor !== null} loadingMore={loadingRuns} loadMore={() => void loadOlderRuns()} nodes={nodeRuns} editable={editable} choose={(selectedRun) => void loadRun(selectedRun)} cancel={() => void cancelRun()} download={(artifactId, csv) => void downloadArtifact(artifactId, csv)} viewComparison={(artifactId) => void viewComparison(artifactId)} close={() => setRunOpen(false)} />}
+      {run && runOpen && <RunPanel run={run} history={runHistory} hasMore={runCursor !== null} loadingMore={loadingRuns} loadMore={() => void loadOlderRuns()} nodes={nodeRuns} editable={editable} choose={(selectedRun) => void openRun(selectedRun)} cancel={() => void cancelRun()} download={(artifactId, csv) => void downloadArtifact(artifactId, csv)} viewComparison={(artifactId) => void viewComparison(artifactId)} close={() => setRunOpen(false)} />}
       {comparison && <ComparisonPanel comparison={comparison} close={() => setComparison(null)} />}
       <div className="editor-body">
         <div className="canvas">
@@ -912,6 +944,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
           </aside>
         )}
       </div>
+      {dialog}
     </section>
   );
 }

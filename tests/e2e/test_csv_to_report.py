@@ -98,9 +98,14 @@ def test_csv_to_report(page: Page, tmp_path: Path) -> None:
         label = f"{source_type}.{source_port} -> {target_type}.{target_port}"
         expect(page.locator(".react-flow__edge"), label).to_have_count(count)
 
-    # Run (the first save asks for a workflow name through a native prompt)
-    page.once("dialog", lambda dialog: dialog.accept("E2E workflow"))
+    # Run (the first save asks for a workflow name in a dialog)
+    expect(page.get_by_text("Unsaved changes")).to_be_visible()
     page.get_by_role("button", name="▶ Save & run").click()
+    naming = page.get_by_role("dialog", name="Name this workflow")
+    naming.get_by_label("Name").fill("E2E workflow")
+    naming.get_by_role("button", name="Save").click()
+    expect(page.get_by_text("Unsaved changes")).to_have_count(0)
+    expect(page.get_by_role("status").filter(has_text="Saved")).to_be_visible()
     panel = page.locator(".run-panel")
     expect(panel).to_be_visible()
     expect(panel.locator(".node-state--succeeded").first).to_be_visible(timeout=120_000)
@@ -112,3 +117,10 @@ def test_csv_to_report(page: Page, tmp_path: Path) -> None:
     with page.expect_download() as download:
         panel.get_by_role("button", name="Export CSV").first.click()
     assert Path(download.value.path()).stat().st_size > 0
+
+    # Dirty state and keyboard: deleting a node marks the workflow unsaved; undo restores it.
+    page.locator(".react-flow__node").first.click()
+    page.keyboard.press("Delete")
+    expect(page.get_by_role("status").filter(has_text="Unsaved changes")).to_be_visible()
+    page.keyboard.press("Control+z")
+    expect(page.get_by_role("status").filter(has_text="Saved")).to_be_visible()

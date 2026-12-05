@@ -740,3 +740,10 @@ label { color: var(--text-2); }
 .dataset-row__info { display: grid; min-width: 0; flex: 1; gap: 4px; }
 .dataset-row__info > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node-inspector .dataset-summary { margin: -8px 0 14px; }
+
+.modal--small { width: min(420px, 100%); }
+.modal--small form { display: contents; }
+.modal--small .modal__body p { margin: 0; line-height: 1.5; }
+.modal--small .import-name { max-width: none; }
+.save-state { color: var(--text-3); font-size: 12px; white-space: nowrap; }
+.save-state--dirty { color: var(--warning, #b45309); font-weight: 600; }

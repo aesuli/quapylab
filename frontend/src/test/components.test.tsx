@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { roleProblems } from "../DatasetImport";
 import { datasetFieldApplies } from "../Inspector";
+import { useDialogs } from "../Dialogs";
+import { EMPTY_SIGNATURE, signatureOf } from "../graphFlow";
 import { Menu, MenuItem } from "../Menu";
 import { RunPanel } from "../RunPanels";
 import { ThemeSwitcher } from "../theme";
@@ -202,5 +204,85 @@ describe("datasetFieldApplies", () => {
     expect(datasetFieldApplies("label_column", "text")).toBe(true);
     expect(datasetFieldApplies("text_column", "text")).toBe(true);
     expect(datasetFieldApplies("feature_columns", "text")).toBe(false);
+  });
+});
+
+function Harness({ onResult }: { onResult: (value: unknown) => void }) {
+  const { askName, askConfirm, dialog } = useDialogs();
+  return (
+    <>
+      <button onClick={() => void askName("Rename workflow", "Old name", "Rename").then(onResult)}>ask name</button>
+      <button onClick={() => void askConfirm("Delete it", "Really?", "Delete", true).then(onResult)}>ask confirm</button>
+      {dialog}
+    </>
+  );
+}
+
+describe("dialogs", () => {
+  it("returns the trimmed name, focusing and preselecting the current one", async () => {
+    const onResult = vi.fn();
+    render(<Harness onResult={onResult} />);
+    await userEvent.click(screen.getByRole("button", { name: "ask name" }));
+    const input = screen.getByLabelText("Name");
+    expect(input).toHaveFocus();
+    await userEvent.keyboard("  New name {Enter}");
+    expect(onResult).toHaveBeenCalledWith("New name");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("resolves null on cancel and Escape, and refuses an empty name", async () => {
+    const onResult = vi.fn();
+    render(<Harness onResult={onResult} />);
+    await userEvent.click(screen.getByRole("button", { name: "ask name" }));
+    await userEvent.clear(screen.getByLabelText("Name"));
+    expect(screen.getByRole("button", { name: "Rename" })).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    expect(onResult).toHaveBeenLastCalledWith(null);
+    await userEvent.click(screen.getByRole("button", { name: "ask name" }));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onResult).toHaveBeenCalledTimes(2);
+    expect(onResult).toHaveBeenLastCalledWith(null);
+  });
+
+  it("asks for confirmation as an alert dialog and returns the choice", async () => {
+    const onResult = vi.fn();
+    render(<Harness onResult={onResult} />);
+    await userEvent.click(screen.getByRole("button", { name: "ask confirm" }));
+    expect(screen.getByRole("alertdialog", { name: "Delete it" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(onResult).toHaveBeenCalledWith(true);
+    await userEvent.click(screen.getByRole("button", { name: "ask confirm" }));
+    await userEvent.keyboard("{Escape}");
+    expect(onResult).toHaveBeenLastCalledWith(false);
+  });
+
+  it("keeps Tab focus inside the dialog and restores focus afterwards", async () => {
+    render(<Harness onResult={() => undefined} />);
+    const opener = screen.getByRole("button", { name: "ask confirm" });
+    await userEvent.click(opener);
+    const dialog = screen.getByRole("alertdialog");
+    for (let step = 0; step < 5; step++) {
+      await userEvent.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+    await userEvent.keyboard("{Escape}");
+    expect(opener).toHaveFocus();
+  });
+});
+
+describe("signatureOf", () => {
+  const node = (config: Record<string, unknown>, x = 0) =>
+    ({ id: "n", type: "lab", position: { x, y: 0 }, data: { label: "L", nodeType: "split", version: 1, config, inputs: [], outputs: [] } }) as never;
+
+  it("treats an empty canvas as the clean baseline", () => {
+    expect(signatureOf([], [])).toBe(EMPTY_SIGNATURE);
+  });
+
+  it("ignores config key order and sub-pixel movement but notices real edits", () => {
+    const base = signatureOf([node({ a: 1, b: 2 })], []);
+    expect(signatureOf([node({ b: 2, a: 1 })], [])).toBe(base);
+    expect(signatureOf([node({ a: 1, b: 2 }, 0.3)], [])).toBe(base);
+    expect(signatureOf([node({ a: 1, b: 3 })], [])).not.toBe(base);
+    expect(signatureOf([node({ a: 1, b: 2 }, 40)], [])).not.toBe(base);
   });
 });
