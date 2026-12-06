@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { BarChart, BoxPlot, LineChart, ScatterChart, fmt } from "./charts";
 import type { ScatterSeries } from "./charts";
-import type { Comparison } from "./editorTypes";
+import type { ComparisonBlock } from "./editorTypes";
 
 type Sample = { true_prevalence: number[]; estimated_prevalence: number[]; metrics?: Record<string, number> };
 export type EvaluationResult = {
@@ -151,14 +151,14 @@ export function ResultPanel({ content, close }: { content: ViewerContent; close:
   );
 }
 
-type ComparisonSamples = Comparison["methods"][number] & { samples?: Sample[] };
+type ComparisonSamples = ComparisonBlock["methods"][number] & { samples?: Sample[] };
 
 /** Charts for a comparison: where each method's estimates fall, and how its per-sample errors spread. */
-export function ComparisonCharts({ comparison }: { comparison: Comparison }) {
+export function ComparisonCharts({ comparison }: { comparison: ComparisonBlock }) {
   const [selected, setSelected] = useState(0);
   const methods = comparison.methods as ComparisonSamples[];
   if (!methods.every((method) => method.samples?.length)) return null;
-  const classes = (comparison as Comparison & { classes?: string[] }).classes ?? [];
+  const classes = comparison.classes ?? [];
   const index = classes.length === 2 ? 1 : selected;
   return (
     <div className="chart-grid">

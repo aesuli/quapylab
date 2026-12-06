@@ -141,7 +141,9 @@ export type NativeDownloadApi = {
   download_artifact: (artifactId: string, csv: boolean) => Promise<{ saved: boolean; cancelled?: boolean; error?: string }>;
   download_export: (kind: string, resourceId: string, includeDatasets: boolean) => Promise<{ saved: boolean; cancelled?: boolean; error?: string }>;
 };
-export type Comparison = {
+/** Methods ranked on one dataset: every method was scored on the very same paired samples. */
+export type ComparisonBlock = {
+  dataset_id: string;
   protocol: string;
   paired_sample_ids: string[];
   classes?: string[];
@@ -154,4 +156,13 @@ export type Comparison = {
   }[];
   rankings: Record<string, { rank: number; method_id: string; value: number }[]>;
 };
+/** Across-dataset roll-up: metric -> dataset -> method -> value, and the average rank of each method. */
+export type ComparisonSummary = {
+  method_ids: string[];
+  metric_names: string[];
+  values: Record<string, Record<string, Record<string, number>>>;
+  average_ranks: Record<string, { rank: number; method_id: string; average_rank: number; datasets: number }[]>;
+};
+/** The evaluation-comparison artifact: one block per dataset (a single comparison has exactly one). */
+export type Comparison = { schema_version: number; datasets: ComparisonBlock[]; summary: ComparisonSummary };
 

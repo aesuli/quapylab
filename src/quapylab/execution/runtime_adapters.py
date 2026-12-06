@@ -790,7 +790,9 @@ class RuntimeNodeExecutor:
                 raise RuntimeError(f"Comparison input {port!r} is malformed.")
             source = _input_source_node(session, run, node, port)
             evaluations.append((source.node_id, evaluation))
-        comparison = _comparison_result(evaluations)
+        comparison = _comparison_document(
+            [_comparison_block(_EVALUATIONS_DATASET_ID, evaluations)]
+        )
         comparison_artifact = self._artifacts.create(
             session,
             group_id=_run_group_id(session, run),
@@ -799,7 +801,7 @@ class RuntimeNodeExecutor:
             kind="evaluation-comparison",
             media_type="application/vnd.quapylab.evaluation-comparison+json",
             content=json.dumps(comparison, sort_keys=True, separators=(",", ":")).encode(),
-            serialization={"format": "json", "schema_version": 1},
+            serialization={"format": "json", "schema_version": 2},
         )
         report_artifact = self._artifacts.create(
             session,
@@ -2067,9 +2069,16 @@ def _tabular_transformer(config: dict[str, Any]) -> tuple[Any, dict[str, str]]:
     return Pipeline(steps), {"imputation": imputation, "scaling": scaling}
 
 
-def _comparison_result(
+# Evaluations wired into an Evaluation comparison node carry no dataset of their own, so the
+# single block of its document is labelled with this placeholder (the viewer hides it).
+_EVALUATIONS_DATASET_ID = "evaluations"
+
+
+def _comparison_block(
+    dataset_id: str,
     evaluations: list[tuple[str, dict[str, Any]]],
 ) -> dict[str, Any]:
+    """Rank methods on one dataset; their evaluations must share the very same samples."""
     if len(evaluations) < 2:
         raise ValueError("A comparison requires at least two evaluation results.")
     reference_id, reference = evaluations[0]
@@ -2127,7 +2136,7 @@ def _comparison_result(
         for metric in metric_names
     }
     return {
-        "schema_version": 1,
+        "dataset_id": dataset_id,
         "protocol": protocol,
         "classes": classes,
         "paired_sample_ids": sample_ids,
@@ -2137,9 +2146,110 @@ def _comparison_result(
     }
 
 
+def _comparison_document(blocks: list[dict[str, Any]]) -> dict[str, Any]:
+    """The evaluation-comparison artifact: one block per dataset plus a cross-dataset summary.
+
+    A single-dataset comparison is simply a document with one block; viewers show the summary
+    only when there are several.
+    """
+    if not blocks:
+        raise ValueError("A comparison needs at least one dataset.")
+    dataset_ids = [block["dataset_id"] for block in blocks]
+    if len(set(dataset_ids)) != len(dataset_ids):
+        raise ValueError("Comparison datasets must have distinct identifiers.")
+    method_ids: list[str] = []
+    for block in blocks:
+        for method in block["methods"]:
+            if method["method_id"] not in method_ids:
+                method_ids.append(method["method_id"])
+    metric_names = sorted(set.intersection(*(set(block["metric_names"]) for block in blocks)))
+    values: dict[str, dict[str, dict[str, float]]] = {}
+    average_ranks: dict[str, list[dict[str, Any]]] = {}
+    for metric in metric_names:
+        values[metric] = {
+            block["dataset_id"]: {
+                method["method_id"]: method["metrics"][metric] for method in block["methods"]
+            }
+            for block in blocks
+        }
+        ranks: dict[str, list[int]] = {method_id: [] for method_id in method_ids}
+        for block in blocks:
+            for item in block["rankings"][metric]:
+                ranks[item["method_id"]].append(item["rank"])
+        averaged = sorted(
+            (
+                (sum(found) / len(found), method_id, len(found))
+                for method_id, found in ranks.items()
+                if found
+            ),
+            key=lambda entry: (entry[0], entry[1]),
+        )
+        average_ranks[metric] = [
+            {"rank": position, "method_id": method_id, "average_rank": average, "datasets": count}
+            for position, (average, method_id, count) in enumerate(averaged, start=1)
+        ]
+    return {
+        "schema_version": 2,
+        "datasets": blocks,
+        "summary": {
+            "method_ids": method_ids,
+            "metric_names": metric_names,
+            "values": values,
+            "average_ranks": average_ranks,
+        },
+    }
+
+
 def _comparison_html(comparison: dict[str, Any], *, run: Run) -> str:
-    methods = comparison["methods"]
-    metric_names = comparison["metric_names"]
+    blocks = comparison["datasets"]
+    multiple = len(blocks) > 1
+    methods_total = len(comparison["summary"]["method_ids"])
+    sections = "".join(_comparison_block_html(block, titled=multiple) for block in blocks)
+    overview = _comparison_summary_html(comparison["summary"]) if multiple else ""
+    provenance = html.escape(json.dumps(run.environment, sort_keys=True, indent=2))
+    counts = (
+        f"<strong>Datasets:</strong> {len(blocks)} · <strong>Methods:</strong> {methods_total}"
+        if multiple
+        else f"<strong>Protocol:</strong> {html.escape(str(blocks[0]['protocol']).upper())} · "
+        f"<strong>Paired samples:</strong> {len(blocks[0]['paired_sample_ids'])} · "
+        f"<strong>Methods:</strong> {methods_total}"
+    )
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        "<title>QuaPy Lab comparison</title><style>"
+        "body{font:15px system-ui;margin:2rem;color:#17251f;max-width:1200px}"
+        "table{border-collapse:collapse;width:100%;margin:1rem 0}"
+        "td,th{border:1px solid #b9c9bf;padding:.5rem;text-align:left}"
+        "th{background:#edf5f0}svg{border:1px solid #b9c9bf;background:white;margin:.5rem}"
+        "pre{overflow:auto;padding:1rem;background:#f5f7f6}</style></head><body>"
+        "<h1>QuaPy Lab comparison</h1>"
+        f"<p>{counts}</p>"
+        "<p>Ranks are descriptive and ordered by lower mean error; no inferential significance "
+        f"claim is made.</p>{overview}{sections}"
+        f"<h2>Reproducibility</h2><p>Run <code>{html.escape(run.id)}</code>, seed "
+        f"<code>{run.seed}</code>, workflow revision <code>{html.escape(run.workflow_revision_id)}"
+        f"</code>.</p><pre>{provenance}</pre></body></html>"
+    )
+
+
+def _comparison_summary_html(summary: dict[str, Any]) -> str:
+    """Average MAE rank per method across datasets (descriptive, over the datasets it ran on)."""
+    ranks = summary["average_ranks"].get("mae", [])
+    rows = "".join(
+        f"<tr><td>{item['rank']}</td><td>{html.escape(item['method_id'])}</td>"
+        f"<td>{item['average_rank']:.3g}</td><td>{item['datasets']}</td></tr>"
+        for item in ranks
+    )
+    return (
+        "<h2>Across datasets</h2>"
+        "<table><thead><tr><th>Rank</th><th>Node</th><th>Average MAE rank</th>"
+        f"<th>Datasets</th></tr></thead><tbody>{rows}</tbody></table>"
+    )
+
+
+def _comparison_block_html(block: dict[str, Any], *, titled: bool) -> str:
+    methods = block["methods"]
+    metric_names = block["metric_names"]
     ranking_rows = "".join(
         "<tr>"
         f"<td>{rank}</td><td>{html.escape(item['method_id'])}</td>"
@@ -2158,27 +2268,17 @@ def _comparison_html(comparison: dict[str, Any], *, run: Run) -> str:
         )
     )
     headers = "".join(f"<th>{html.escape(metric.upper())}</th>" for metric in metric_names)
-    plots = _binary_comparison_plots(comparison)
-    provenance = html.escape(json.dumps(run.environment, sort_keys=True, indent=2))
+    heading = (
+        f"<h2>Dataset {html.escape(str(block['dataset_id']))}</h2>"
+        f"<p><strong>Protocol:</strong> {html.escape(str(block['protocol']).upper())} · "
+        f"<strong>Paired samples:</strong> {len(block['paired_sample_ids'])}</p>"
+        if titled
+        else ""
+    )
     return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        "<title>QuaPy Lab method comparison</title><style>"
-        "body{font:15px system-ui;margin:2rem;color:#17251f;max-width:1200px}"
-        "table{border-collapse:collapse;width:100%;margin:1rem 0}"
-        "td,th{border:1px solid #b9c9bf;padding:.5rem;text-align:left}"
-        "th{background:#edf5f0}svg{border:1px solid #b9c9bf;background:white;margin:.5rem}"
-        "pre{overflow:auto;padding:1rem;background:#f5f7f6}</style></head><body>"
-        "<h1>QuaPy Lab method comparison</h1>"
-        f"<p><strong>Protocol:</strong> {html.escape(str(comparison['protocol']).upper())} · "
-        f"<strong>Paired samples:</strong> {len(comparison['paired_sample_ids'])} · "
-        f"<strong>Methods:</strong> {len(methods)}</p>"
-        "<p>Ranks are descriptive and ordered by lower mean error; no inferential significance "
-        "claim is made.</p><h2>Method ranking</h2>"
+        f"{heading}<h2>Method ranking</h2>"
         f"<table><thead><tr><th>MAE rank</th><th>Node</th><th>Method</th>{headers}</tr>"
-        f"</thead><tbody>{ranking_rows}</tbody></table>{plots}"
-        f"<h2>Reproducibility</h2><p>Run <code>{html.escape(run.id)}</code>, seed "
-        f"<code>{run.seed}</code>, workflow revision <code>{html.escape(run.workflow_revision_id)}"
-        f"</code>.</p><pre>{provenance}</pre></body></html>"
+        f"</thead><tbody>{ranking_rows}</tbody></table>{_binary_comparison_plots(block)}"
     )
 
 

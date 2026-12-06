@@ -16,7 +16,8 @@ from quapylab.execution.runtime_adapters import (
     RuntimeNodeExecutor,
     _classifier_from_spec,
     _classifier_spec,
-    _comparison_result,
+    _comparison_block,
+    _comparison_document,
     _model_selection_config,
     _protocol_config,
     _quantifier_options,
@@ -136,8 +137,9 @@ def test_comparison_ranks_methods_and_preserves_paired_samples() -> None:
             ],
         }
 
-    comparison = _comparison_result(
-        [("acc-evaluation", evaluation("acc", 0.2)), ("pacc-evaluation", evaluation("pacc", 0.1))]
+    comparison = _comparison_block(
+        "main",
+        [("acc-evaluation", evaluation("acc", 0.2)), ("pacc-evaluation", evaluation("pacc", 0.1))],
     )
 
     assert comparison["paired_sample_ids"] == ["sample-000000"]
@@ -145,6 +147,86 @@ def test_comparison_ranks_methods_and_preserves_paired_samples() -> None:
         {"rank": 1, "method_id": "pacc-evaluation", "value": 0.1},
         {"rank": 2, "method_id": "acc-evaluation", "value": 0.2},
     ]
+
+
+def _paired_evaluation(quantifier: str, mae: float, *, true: float = 0.75) -> dict[str, object]:
+    return {
+        "schema_version": 2,
+        "protocol": "app",
+        "quantifier": quantifier,
+        "classes": ["negative", "positive"],
+        "metrics": {"mae": mae},
+        "samples": [
+            {
+                "sample_id": "sample-000000",
+                "true_prevalence": [1 - true, true],
+                "estimated_prevalence": [1 - true + mae, true - mae],
+                "metrics": {"ae": mae},
+            }
+        ],
+    }
+
+
+def _acc_vs_pacc(acc_mae: float, pacc_mae: float) -> list[tuple[str, dict[str, object]]]:
+    return [
+        ("acc", _paired_evaluation("acc", acc_mae)),
+        ("pacc", _paired_evaluation("pacc", pacc_mae)),
+    ]
+
+
+def _two_dataset_document() -> dict[str, object]:
+    return _comparison_document(
+        [
+            _comparison_block("first", _acc_vs_pacc(0.1, 0.2)),
+            _comparison_block("second", _acc_vs_pacc(0.3, 0.1)),
+        ]
+    )
+
+
+def test_comparison_document_summarises_ranks_across_datasets() -> None:
+    document = _two_dataset_document()
+
+    assert [block["dataset_id"] for block in document["datasets"]] == ["first", "second"]
+    summary = document["summary"]
+    assert summary["method_ids"] == ["acc", "pacc"]
+    assert summary["values"]["mae"] == {
+        "first": {"acc": 0.1, "pacc": 0.2},
+        "second": {"acc": 0.3, "pacc": 0.1},
+    }
+    # acc ranks 1st then 2nd, pacc 2nd then 1st: a tie broken by method id.
+    assert summary["average_ranks"]["mae"] == [
+        {"rank": 1, "method_id": "acc", "average_rank": 1.5, "datasets": 2},
+        {"rank": 2, "method_id": "pacc", "average_rank": 1.5, "datasets": 2},
+    ]
+
+
+def test_a_single_dataset_comparison_is_a_one_block_document() -> None:
+    document = _comparison_document([_comparison_block("only", _acc_vs_pacc(0.1, 0.2))])
+    assert len(document["datasets"]) == 1
+    assert document["summary"]["average_ranks"]["mae"][0]["method_id"] == "acc"
+
+
+def test_comparison_document_rejects_duplicate_dataset_ids() -> None:
+    block = _comparison_block("same", _acc_vs_pacc(0.1, 0.2))
+    with pytest.raises(ValueError, match="distinct"):
+        _comparison_document([block, block])
+
+
+def test_comparison_csv_adds_a_dataset_column_only_for_several_datasets() -> None:
+    from types import SimpleNamespace
+
+    from quapylab.app import _comparison_csv_response
+
+    artifact = SimpleNamespace(sha256="0" * 64)
+    several = _comparison_csv_response(artifact, _two_dataset_document()).get_data(as_text=True)
+    assert several.splitlines()[0].startswith("dataset_id,method_id,quantifier,sample_id")
+    assert len(several.splitlines()) == 5  # one header, then 2 datasets x 2 methods x 1 sample
+
+    single = _comparison_csv_response(
+        artifact,
+        _comparison_document([_comparison_block("only", _acc_vs_pacc(0.1, 0.2))]),
+    ).get_data(as_text=True)
+    assert single.splitlines()[0].startswith("method_id,quantifier,sample_id")
 
 
 def test_comparison_rejects_unpaired_ground_truth() -> None:
@@ -167,7 +249,7 @@ def test_comparison_rejects_unpaired_ground_truth() -> None:
     right["samples"][0]["true_prevalence"] = [0.75, 0.25]
 
     with pytest.raises(ValueError, match="paired sample IDs"):
-        _comparison_result([("left", left), ("right", right)])
+        _comparison_block("main", [("left", left), ("right", right)])
 
 
 def test_model_selection_grid_is_allowlisted_for_the_classifier() -> None:
@@ -853,14 +935,16 @@ def test_runtime_materializes_a_labelled_csv_and_executes_a_split() -> None:
     )
     comparison_json_id, comparison_html_id = comparison_node["output_artifact_ids"]
     comparison = json.loads(client.get(f"/api/v1/artifacts/{comparison_json_id}/download").data)
-    assert comparison["protocol"] == "app"
-    assert comparison["paired_sample_ids"] == [
+    assert comparison["schema_version"] == 2
+    (block,) = comparison["datasets"]
+    assert block["protocol"] == "app"
+    assert block["paired_sample_ids"] == [
         "sample-000000",
         "sample-000001",
         "sample-000002",
     ]
-    assert {method["quantifier"] for method in comparison["methods"]} == {"acc", "pacc"}
-    assert [item["rank"] for item in comparison["rankings"]["mae"]] == [1, 2]
+    assert {method["quantifier"] for method in block["methods"]} == {"acc", "pacc"}
+    assert [item["rank"] for item in block["rankings"]["mae"]] == [1, 2]
     comparison_csv = client.get(f"/api/v1/artifacts/{comparison_json_id}/evaluation.csv")
     assert comparison_csv.status_code == 200
     assert b"method_id,quantifier,sample_id" in comparison_csv.data

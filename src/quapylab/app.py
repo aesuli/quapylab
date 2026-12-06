@@ -1043,30 +1043,41 @@ def _json_download(document: dict[str, Any], filename: str) -> Response:
 def _comparison_csv_response(artifact: Any, comparison: dict[str, Any]) -> Response:
     output = io.StringIO(newline="")
     writer = csv.writer(output, lineterminator="\r\n")
-    classes = [_csv_safe(value) for value in comparison.get("classes", [])]
-    metric_names = comparison.get("metric_names", [])
-    writer.writerow(
-        ["method_id", "quantifier", "sample_id"]
-        + [f"true_{value}" for value in classes]
-        + [f"estimated_{value}" for value in classes]
-        + metric_names
-    )
-    for method in comparison.get("methods", []):
-        if not isinstance(method, dict):
-            continue
-        for sample in method.get("samples", []):
-            if not isinstance(sample, dict):
+    blocks = [block for block in comparison.get("datasets", []) if isinstance(block, dict)]
+    # Single-dataset comparisons keep the plain per-sample layout; several datasets add a column.
+    with_dataset = len(blocks) > 1
+    previous_header: list[Any] | None = None
+    for block in blocks:
+        classes = [_csv_safe(value) for value in block.get("classes", [])]
+        metric_names = block.get("metric_names", [])
+        header = (
+            (["dataset_id"] if with_dataset else [])
+            + ["method_id", "quantifier", "sample_id"]
+            + [f"true_{value}" for value in classes]
+            + [f"estimated_{value}" for value in classes]
+            + metric_names
+        )
+        # Datasets with other classes or metrics need their own columns: repeat the header.
+        if header != previous_header:
+            writer.writerow(header)
+            previous_header = header
+        for method in block.get("methods", []):
+            if not isinstance(method, dict):
                 continue
-            writer.writerow(
-                [
-                    _csv_safe(method.get("method_id", "")),
-                    _csv_safe(method.get("quantifier", "")),
-                    _csv_safe(sample.get("sample_id", "")),
-                ]
-                + sample.get("true_prevalence", [])
-                + sample.get("estimated_prevalence", [])
-                + [sample.get("metrics", {}).get(name, "") for name in metric_names]
-            )
+            for sample in method.get("samples", []):
+                if not isinstance(sample, dict):
+                    continue
+                writer.writerow(
+                    ([_csv_safe(block.get("dataset_id", ""))] if with_dataset else [])
+                    + [
+                        _csv_safe(method.get("method_id", "")),
+                        _csv_safe(method.get("quantifier", "")),
+                        _csv_safe(sample.get("sample_id", "")),
+                    ]
+                    + sample.get("true_prevalence", [])
+                    + sample.get("estimated_prevalence", [])
+                    + [sample.get("metrics", {}).get(name, "") for name in metric_names]
+                )
     response = Response(output.getvalue(), mimetype="text/csv")
     response.headers["Content-Disposition"] = (
         f'attachment; filename="comparison-{artifact.sha256[:12]}.csv"'

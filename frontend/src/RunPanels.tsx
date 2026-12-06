@@ -1,24 +1,18 @@
+import { useState } from "react";
 import { describeArtifact } from "./artifacts";
 import type { ArtifactAction, ArtifactView } from "./artifacts";
 import { ComparisonCharts } from "./ResultViewer";
-import type { ArtifactSummary, Comparison, NodeRun, Run } from "./editorTypes";
+import type { ArtifactSummary, Comparison, ComparisonBlock, ComparisonSummary, NodeRun, Run } from "./editorTypes";
 
-export function ComparisonPanel({ comparison, close }: { comparison: Comparison; close: () => void }) {
-  const primary = comparison.rankings.mae || [];
-  const methods = [...comparison.methods].sort((left, right) => (primary.find((item) => item.method_id === left.method_id)?.rank ?? Infinity) - (primary.find((item) => item.method_id === right.method_id)?.rank ?? Infinity));
+const SUMMARY = -1;
+
+/** One dataset's ranking table and charts. */
+function ComparisonBlockView({ block }: { block: ComparisonBlock }) {
+  const primary = block.rankings.mae || [];
+  const rankOf = (id: string) => primary.find((item) => item.method_id === id)?.rank ?? Infinity;
+  const methods = [...block.methods].sort((left, right) => rankOf(left.method_id) - rankOf(right.method_id));
   return (
-    <section className="run-panel comparison-panel" aria-label="Method comparison">
-      <div className="run-panel__heading">
-        <div>
-          <p className="eyebrow">Method comparison</p>
-          <strong>
-            {comparison.protocol.toUpperCase()} · {comparison.paired_sample_ids.length} paired samples
-          </strong>
-        </div>
-        <button className="panel-close" aria-label="Close method comparison" onClick={close}>
-          ×
-        </button>
-      </div>
+    <>
       <div className="comparison-table-wrap">
         <table>
           <thead>
@@ -26,7 +20,7 @@ export function ComparisonPanel({ comparison, close }: { comparison: Comparison;
               <th>MAE rank</th>
               <th>Node</th>
               <th>Method</th>
-              {comparison.metric_names.map((metric) => (
+              {block.metric_names.map((metric) => (
                 <th key={metric}>{metric.toUpperCase()}</th>
               ))}
             </tr>
@@ -37,7 +31,7 @@ export function ComparisonPanel({ comparison, close }: { comparison: Comparison;
                 <td>{primary.find((item) => item.method_id === method.method_id)?.rank ?? "—"}</td>
                 <td>{method.method_id}</td>
                 <td>{method.quantifier.toUpperCase()}</td>
-                {comparison.metric_names.map((metric) => (
+                {block.metric_names.map((metric) => (
                   <td key={metric}>{method.metrics[metric]?.toPrecision(6) ?? "—"}</td>
                 ))}
               </tr>
@@ -45,7 +39,96 @@ export function ComparisonPanel({ comparison, close }: { comparison: Comparison;
           </tbody>
         </table>
       </div>
-      <ComparisonCharts comparison={comparison} />
+      <ComparisonCharts comparison={block} />
+    </>
+  );
+}
+
+/** Across datasets: the value of one metric for every dataset and method, and the average ranks. */
+function ComparisonSummaryView({ summary }: { summary: ComparisonSummary }) {
+  const [metric, setMetric] = useState(summary.metric_names.includes("mae") ? "mae" : summary.metric_names[0]);
+  if (!metric) return <p className="muted">The datasets share no metric to summarise.</p>;
+  const values = summary.values[metric] ?? {};
+  const ranks = summary.average_ranks[metric] ?? [];
+  const rankOf = (id: string) => ranks.find((item) => item.method_id === id);
+  return (
+    <>
+      <label className="chart-picker">
+        Metric
+        <select aria-label="Metric summarised across datasets" value={metric} onChange={(event) => setMetric(event.target.value)}>
+          {summary.metric_names.map((name) => (
+            <option key={name} value={name}>
+              {name.toUpperCase()}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="comparison-table-wrap">
+        <table aria-label={`${metric.toUpperCase()} by dataset and method`}>
+          <thead>
+            <tr>
+              <th>Dataset</th>
+              {summary.method_ids.map((id) => (
+                <th key={id}>{id}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(values).map(([dataset, row]) => (
+              <tr key={dataset}>
+                <td>{dataset}</td>
+                {summary.method_ids.map((id) => (
+                  <td key={id}>{row[id]?.toPrecision(6) ?? "—"}</td>
+                ))}
+              </tr>
+            ))}
+            <tr>
+              <th>Average rank</th>
+              {summary.method_ids.map((id) => (
+                <th key={id}>{rankOf(id)?.average_rank.toPrecision(3) ?? "—"}</th>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+export function ComparisonPanel({ comparison, close }: { comparison: Comparison; close: () => void }) {
+  const blocks = comparison.datasets;
+  const several = blocks.length > 1;
+  const [selected, setSelected] = useState(several ? SUMMARY : 0);
+  const block = blocks[selected];
+  return (
+    <section className="run-panel comparison-panel" aria-label="Method comparison">
+      <div className="run-panel__heading">
+        <div>
+          <p className="eyebrow">Method comparison</p>
+          <strong>
+            {block
+              ? `${block.protocol.toUpperCase()} · ${block.paired_sample_ids.length} paired samples`
+              : `${blocks.length} datasets · ${comparison.summary.method_ids.length} methods`}
+          </strong>
+        </div>
+        <button className="panel-close" aria-label="Close method comparison" onClick={close}>
+          ×
+        </button>
+      </div>
+      {several && (
+        <label className="chart-picker">
+          View
+          <select aria-label="Dataset shown" value={selected} onChange={(event) => setSelected(Number(event.target.value))}>
+            <option value={SUMMARY}>All datasets</option>
+            {blocks.map((item, index) => (
+              <option key={item.dataset_id} value={index}>
+                {item.dataset_id}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {block ? <ComparisonBlockView key={block.dataset_id} block={block} /> : <ComparisonSummaryView summary={comparison.summary} />}
     </section>
   );
 }
