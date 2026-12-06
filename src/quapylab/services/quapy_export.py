@@ -368,7 +368,7 @@ def run():
         elif kind == "report":
             outputs = {}
             results[node_id] = inputs["evaluation"]
-        elif kind == "comparison":
+        elif kind == "evaluation_comparison":
             compared = [value for key, value in inputs.items() if key.startswith("evaluation_")]
             outputs = {"comparison": compared, "report": compared}
             results[node_id] = compared

@@ -174,7 +174,7 @@ def comparison_workflow(versions: dict[str, str]) -> dict[str, Any]:
         _node("standardize", "preprocessing", 1, 1.5, {"scaling": "standard"}),
         _node("classifier", "logistic_regression", 2, 0, {"max_iter": 1000}),
         _node("app", "app", 2, 3.5, {"sample_size": 100, "n_prevalences": 11, "repeats": 5}),
-        _node("comparison", "comparison", 6, 1.5),
+        _node("comparison", "evaluation_comparison", 6, 1.5),
     ]
     edges = [
         _edge("spam", "train", "standardize", "train"),

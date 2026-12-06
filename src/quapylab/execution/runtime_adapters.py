@@ -66,7 +66,7 @@ class RuntimeNodeExecutor:
             ("npp", 1): self._npp,
             ("protocol_evaluation", 1): self._protocol_evaluation,
             ("report", 1): self._report,
-            ("comparison", 1): self._comparison,
+            ("evaluation_comparison", 1): self._comparison,
             ("model_selection", 1): self._model_selection,
             ("fit_quantifier", 1): self._fit_quantifier_specification,
             **{
@@ -628,12 +628,7 @@ class RuntimeNodeExecutor:
         *,
         method: str | None = None,
     ) -> None:
-        _require_numeric_features(training)
-        labels = _quantifier_training_labels(training, method)
-        if len(signature(quantifier.fit).parameters) >= 2:
-            quantifier.fit(training.instances, labels)
-        else:
-            quantifier.fit(training)
+        _fit_quantifier(quantifier, training, method)
         artifact = self._artifacts.create(
             session,
             group_id=_run_group_id(session, run),
@@ -718,44 +713,12 @@ class RuntimeNodeExecutor:
         quantifier = self._quantifier_input(session, run, node)
         artifact = _input_artifact(session, run, node, "protocol")
         protocol, classes = _load_protocol(session, run, artifact, self._artifacts)
-        samples: list[dict[str, Any]] = []
-        for index, (instances, true_values) in enumerate(protocol()):
-            estimated = [float(value) for value in quantifier.quantify(instances)]
-            actual = [float(value) for value in true_values]
-            if len(estimated) != len(actual):
-                raise RuntimeError("Quantifier output does not match protocol prevalence.")
-            _validate_prevalence(estimated, "estimated")
-            _validate_prevalence(actual, "true")
-            samples.append(
-                {
-                    "sample_id": f"sample-{index:06d}",
-                    "true_prevalence": actual,
-                    "estimated_prevalence": estimated,
-                    "metrics": _evaluation_metrics(actual, estimated, _row_count(instances)),
-                }
-            )
-        if not samples:
-            raise RuntimeError("Protocol did not generate any evaluation samples.")
-        aggregate_names = {
-            "ae": "mae",
-            "rae": "mrae",
-            "se": "mse",
-            "kld": "mkld",
-            "nkld": "mnkld",
-            "nae": "mnae",
-            "nrae": "mnrae",
-        }
-        result = {
-            "schema_version": 2,
-            "protocol": json.loads(self._artifacts.read_for_worker(artifact))["kind"],
-            "quantifier": self._quantifier_method_input(session, run, node),
-            "classes": classes,
-            "metrics": {
-                aggregate: sum(item["metrics"][base] for item in samples) / len(samples)
-                for base, aggregate in aggregate_names.items()
-            },
-            "samples": samples,
-        }
+        result = _protocol_evaluation_result(
+            protocol_kind=json.loads(self._artifacts.read_for_worker(artifact))["kind"],
+            quantifier_method=self._quantifier_method_input(session, run, node),
+            classes=classes,
+            samples=_score_protocol(quantifier, protocol),
+        )
         output = self._artifacts.create(
             session,
             group_id=_run_group_id(session, run),
@@ -1339,6 +1302,101 @@ def _protocol_config(kind: str, config: dict[str, Any], run_seed: int) -> dict[s
     return resolved
 
 
+def _build_protocol(
+    kind: str,
+    config: dict[str, Any],
+    collection: Any,
+    *,
+    default_sample_size: int | None = None,
+) -> Any:
+    """Instantiate a QuaPy APP or NPP over an in-memory collection from a resolved config.
+
+    Sampling is deterministic given the collection and ``config["seed"]``, which is what makes
+    evaluations of different methods on the same collection paired.
+    """
+    try:
+        from quapy.protocol import APP, NPP  # type: ignore[import-untyped]
+    except ImportError as error:  # pragma: no cover - deployment dependency failure
+        raise RuntimeError("QuaPy is required to execute protocols.") from error
+    protocol_type = APP if kind == "app" else NPP
+    runtime_config = dict(config)
+    # QuaPy falls back to its process-global SAMPLE_SIZE when this is None. The node
+    # contract instead defines an empty value as the full connected collection size,
+    # so resolve it locally and keep workflow execution independent of global state.
+    if runtime_config.get("sample_size") is None:
+        runtime_config["sample_size"] = default_sample_size or len(collection)
+    return protocol_type(
+        collection,
+        random_state=runtime_config["seed"],
+        **{key: value for key, value in runtime_config.items() if key != "seed"},
+    )
+
+
+def _fit_quantifier(quantifier: Any, training: Any, method: str | None = None) -> None:
+    """Fit a quantifier on a labelled collection, whichever fit signature it exposes."""
+    _require_numeric_features(training)
+    labels = _quantifier_training_labels(training, method)
+    if len(signature(quantifier.fit).parameters) >= 2:
+        quantifier.fit(training.instances, labels)
+    else:
+        quantifier.fit(training)
+
+
+_AGGREGATE_METRIC_NAMES = {
+    "ae": "mae",
+    "rae": "mrae",
+    "se": "mse",
+    "kld": "mkld",
+    "nkld": "mnkld",
+    "nae": "mnae",
+    "nrae": "mnrae",
+}
+
+
+def _score_protocol(quantifier: Any, protocol: Any) -> list[dict[str, Any]]:
+    """Quantify every sample a protocol yields and score it against the true prevalence."""
+    samples: list[dict[str, Any]] = []
+    for index, (instances, true_values) in enumerate(protocol()):
+        estimated = [float(value) for value in quantifier.quantify(instances)]
+        actual = [float(value) for value in true_values]
+        if len(estimated) != len(actual):
+            raise RuntimeError("Quantifier output does not match protocol prevalence.")
+        _validate_prevalence(estimated, "estimated")
+        _validate_prevalence(actual, "true")
+        samples.append(
+            {
+                "sample_id": f"sample-{index:06d}",
+                "true_prevalence": actual,
+                "estimated_prevalence": estimated,
+                "metrics": _evaluation_metrics(actual, estimated, _row_count(instances)),
+            }
+        )
+    if not samples:
+        raise RuntimeError("Protocol did not generate any evaluation samples.")
+    return samples
+
+
+def _protocol_evaluation_result(
+    *,
+    protocol_kind: str,
+    quantifier_method: Any,
+    classes: list[str],
+    samples: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """The schema-2 evaluation-result document for one quantifier over one protocol."""
+    return {
+        "schema_version": 2,
+        "protocol": protocol_kind,
+        "quantifier": quantifier_method,
+        "classes": classes,
+        "metrics": {
+            aggregate: sum(item["metrics"][base] for item in samples) / len(samples)
+            for base, aggregate in _AGGREGATE_METRIC_NAMES.items()
+        },
+        "samples": samples,
+    }
+
+
 def _load_protocol(
     session: Session,
     run: Run,
@@ -1376,26 +1434,11 @@ def _load_protocol(
     kind, config = specification.get("kind"), specification.get("config")
     if kind not in {"app", "npp"} or not isinstance(config, dict):
         raise RuntimeError("Protocol specification is malformed.")
-    try:
-        from quapy.protocol import APP, NPP  # type: ignore[import-untyped]
-    except ImportError as error:  # pragma: no cover - deployment dependency failure
-        raise RuntimeError("QuaPy is required to execute protocols.") from error
-    protocol_type = APP if kind == "app" else NPP
-    runtime_config = dict(config)
-    # QuaPy falls back to its process-global SAMPLE_SIZE when this is None. The node
-    # contract instead defines an empty value as the full connected collection size,
-    # so resolve it locally and keep workflow execution independent of global state.
-    if runtime_config.get("sample_size") is None:
-        quapy_environment = run.environment.get("quapy_environment", {})
-        project_sample_size = (
-            quapy_environment.get("SAMPLE_SIZE") if isinstance(quapy_environment, dict) else None
-        )
-        runtime_config["sample_size"] = project_sample_size or len(collection)
-    protocol = protocol_type(
-        collection,
-        random_state=runtime_config["seed"],
-        **{key: value for key, value in runtime_config.items() if key != "seed"},
+    quapy_environment = run.environment.get("quapy_environment", {})
+    project_sample_size = (
+        quapy_environment.get("SAMPLE_SIZE") if isinstance(quapy_environment, dict) else None
     )
+    protocol = _build_protocol(kind, config, collection, default_sample_size=project_sample_size)
     return protocol, original_classes
 
 
@@ -2142,7 +2185,10 @@ def _comparison_html(comparison: dict[str, Any], *, run: Run) -> str:
 def _binary_comparison_plots(comparison: dict[str, Any]) -> str:
     if len(comparison["classes"]) != 2:
         return "<p>Binary diagnostic plots are omitted for multiclass results.</p>"
-    colours = ("#13795b", "#a15c00", "#3659a2", "#9b3a62")
+    colours = (
+        "#13795b", "#a15c00", "#3659a2", "#9b3a62", "#0072b2", "#d55e00",
+        "#7a3b00", "#6a4c93", "#2a9d8f", "#8d99ae", "#b5179e", "#4d4d4d",
+    )
     diagonal_series: list[str] = []
     error_series: list[str] = []
     legend: list[str] = []

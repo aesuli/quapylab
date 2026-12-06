@@ -780,7 +780,7 @@ def test_runtime_materializes_a_labelled_csv_and_executes_a_split() -> None:
                 "version": 1,
                 "config": {},
             },
-            {"id": "comparison", "type": "comparison", "version": 1, "config": {}},
+            {"id": "comparison", "type": "evaluation_comparison", "version": 1, "config": {}},
         ]
     )
     graph["edges"].extend(
@@ -848,7 +848,9 @@ def test_runtime_materializes_a_labelled_csv_and_executes_a_split() -> None:
     comparison_run_result = client.get(f"/api/v1/runs/{comparison_run['id']}").get_json()
     assert comparison_run_result["status"] == "succeeded", comparison_run_result
     comparison_nodes = client.get(f"/api/v1/runs/{comparison_run['id']}/nodes").get_json()["items"]
-    comparison_node = next(node for node in comparison_nodes if node["node_type"] == "comparison")
+    comparison_node = next(
+        node for node in comparison_nodes if node["node_type"] == "evaluation_comparison"
+    )
     comparison_json_id, comparison_html_id = comparison_node["output_artifact_ids"]
     comparison = json.loads(client.get(f"/api/v1/artifacts/{comparison_json_id}/download").data)
     assert comparison["protocol"] == "app"

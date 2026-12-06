@@ -257,7 +257,7 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
     );
     const selectedNode = nodes.find((node) => node.id === selectedId);
     const selectedDefinition = selectedNode && definitionFor(selectedNode);
-    if (selectedNode && selectedDefinition?.capabilities?.variable_inputs?.count_property === key) {
+    if (selectedNode && selectedDefinition?.capabilities?.variable_inputs?.some((group) => group.count_property === key)) {
       // Connections to inputs that no longer exist go with them.
       const kept = new Set(inputsFor(selectedDefinition, { ...selectedNode.data.config, [key]: next }).map((port) => port.name));
       setEdges((current) => current.filter((edge) => edge.target !== selectedId || (edge.targetHandle && kept.has(edge.targetHandle))));

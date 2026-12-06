@@ -29,13 +29,19 @@ export const propertyValue = (property: Property, config: Record<string, unknown
   if (dynamic) return dynamic.values[String(config[dynamic.field] ?? "acc")];
   return property.default;
 };
-/** Input ports for a node's settings: a variable-input node (method comparison) grows and shrinks with them. */
+/** Input ports for a node's settings; mirrors NodeDefinition.inputs_for on the server (see the parity test). */
 export const inputsFor = (definition: Definition | undefined, config: Record<string, unknown>): Port[] => {
-  const spec = definition?.capabilities?.variable_inputs;
-  if (!definition || !spec) return definition?.inputs || [];
-  const raw = config[spec.count_property];
-  const count = Math.max(spec.minimum, Math.min(spec.maximum, typeof raw === "number" && Number.isInteger(raw) ? raw : spec.default));
-  return Array.from({ length: count }, (_, index) => ({ name: `${spec.prefix}${index + 1}`, data_type: spec.data_type, required: index + 1 <= spec.minimum }));
+  const groups = definition?.capabilities?.variable_inputs;
+  if (!definition || !groups?.length) return definition?.inputs || [];
+  const ports: Port[] = [...definition.inputs];
+  for (const group of groups) {
+    const raw = config[group.count_property];
+    const count = Math.max(group.minimum, Math.min(group.maximum, typeof raw === "number" && Number.isInteger(raw) ? raw : group.default));
+    for (let index = 1; index <= count; index += 1) {
+      for (const template of group.ports) ports.push({ name: `${template.name}_${index}`, data_type: template.data_type, required: index <= group.minimum });
+    }
+  }
+  return ports;
 };
 export const datasetOutputs = (definition: Definition | undefined, version: DatasetVersion | undefined) =>
   (definition?.outputs || []).filter((port) => port.name === "all" || version?.schema.splits !== undefined);
@@ -65,7 +71,7 @@ export const paletteNodeOrder = [
   "evaluation",
   "protocol_evaluation",
   "report",
-  "comparison",
+  "evaluation_comparison",
   "predict_prevalence",
   "save_model",
 ];

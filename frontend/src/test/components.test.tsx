@@ -88,7 +88,7 @@ describe("RunPanel", () => {
     const props = panel({
       nodes: [
         node({
-          node_type: "comparison",
+          node_type: "evaluation_comparison",
           node_id: "cmp",
           outputs: [{ id: "a1", kind: "evaluation-comparison", media_type: "application/vnd.quapylab.evaluation-comparison+json", size_bytes: 10 }],
         }),

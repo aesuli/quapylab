@@ -23,20 +23,34 @@ class NodeDefinition:
     capabilities: dict[str, Any] | None = None
 
     def inputs_for(self, config: dict[str, Any]) -> tuple[PortDefinition, ...]:
-        """Input ports for a node's settings: variable-input nodes grow and shrink with them."""
-        spec = (self.capabilities or {}).get("variable_inputs")
-        if not spec:
+        """Input ports for a node's settings.
+
+        A node with ``variable_inputs`` capabilities declares groups of ports that repeat: each
+        group has a count setting and a list of port templates, and the node's ports are the
+        fixed ``inputs`` followed by ``<template>_<n>`` for n in 1..count, group by group and
+        index by index (``train_1, test_1, train_2, test_2``).  Only the first ``minimum``
+        repetitions are required.  Port names are stable when counts change, so growing a group
+        never renames an existing port.
+        """
+        groups = (self.capabilities or {}).get("variable_inputs")
+        if not groups:
             return self.inputs
-        count = config.get(spec["count_property"], spec["default"])
-        if isinstance(count, bool) or not isinstance(count, int):
-            count = spec["default"]
-        count = max(spec["minimum"], min(spec["maximum"], count))
-        return tuple(
-            PortDefinition(
-                f"{spec['prefix']}{index}", spec["data_type"], required=index <= spec["minimum"]
-            )
-            for index in range(1, count + 1)
-        )
+        ports = list(self.inputs)
+        for group in groups:
+            count = config.get(group["count_property"], group["default"])
+            if isinstance(count, bool) or not isinstance(count, int):
+                count = group["default"]
+            count = max(group["minimum"], min(group["maximum"], count))
+            for index in range(1, count + 1):
+                for template in group["ports"]:
+                    ports.append(
+                        PortDefinition(
+                            f"{template['name']}_{index}",
+                            template["data_type"],
+                            required=index <= group["minimum"],
+                        )
+                    )
+        return tuple(ports)
 
     def as_public_dict(self) -> dict[str, Any]:
         return {
@@ -44,7 +58,7 @@ class NodeDefinition:
             "version": self.version,
             "title": self.title,
             "category": self.category,
-            "inputs": _public_ports(self.inputs),
+            "inputs": _public_ports(self.inputs_for({})),
             "outputs": _public_ports(self.outputs),
             "config_schema": self.config_schema
             or {"type": "object", "additionalProperties": False},
@@ -581,22 +595,16 @@ def default_registry() -> NodeRegistry:
                 inputs=(PortDefinition("evaluation", "evaluation_report"),),
             ),
             NodeDefinition(
-                "comparison",
+                "evaluation_comparison",
                 1,
-                "Method comparison",
+                "Evaluation comparison",
                 "output",
-                inputs=(
-                    PortDefinition("evaluation_1", "evaluation_report"),
-                    PortDefinition("evaluation_2", "evaluation_report"),
-                    PortDefinition("evaluation_3", "evaluation_report", required=False),
-                    PortDefinition("evaluation_4", "evaluation_report", required=False),
-                ),
                 config_schema={
                     "type": "object",
                     "properties": {
                         "methods": {
                             "type": "integer",
-                            "title": "Methods to compare",
+                            "title": "Evaluations to compare",
                             "description": "Number of evaluation inputs (2 to 12).",
                             "minimum": 2,
                             "maximum": 12,
@@ -608,14 +616,15 @@ def default_registry() -> NodeRegistry:
                 capabilities={
                     "paired_samples": True,
                     "maximum_methods": 12,
-                    "variable_inputs": {
-                        "prefix": "evaluation_",
-                        "data_type": "evaluation_report",
-                        "count_property": "methods",
-                        "minimum": 2,
-                        "maximum": 12,
-                        "default": 4,
-                    },
+                    "variable_inputs": [
+                        {
+                            "count_property": "methods",
+                            "minimum": 2,
+                            "maximum": 12,
+                            "default": 4,
+                            "ports": [{"name": "evaluation", "data_type": "evaluation_report"}],
+                        }
+                    ],
                 },
             ),
             NodeDefinition(

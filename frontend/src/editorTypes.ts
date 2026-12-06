@@ -23,8 +23,10 @@ export type Definition = {
   inputs: Port[];
   outputs: Port[];
   config_schema: { required?: string[]; properties?: Record<string, Property> };
-  capabilities?: { variable_inputs?: { prefix: string; data_type: string; count_property: string; minimum: number; maximum: number; default: number } };
+  capabilities?: { variable_inputs?: VariableInputGroup[] };
 };
+/** A repeating group of input ports: `<name>_<n>` for each template, n = 1..count (the count is a node setting). */
+export type VariableInputGroup = { count_property: string; minimum: number; maximum: number; default: number; ports: { name: string; data_type: string }[] };
 export type Workflow = { id: string; name: string; draft_revision_id: string };
 export type Dataset = { id: string; name: string; current_version_id: string | null };
 export type ColumnRole = "label" | "feature" | "categorical" | "text" | "ignore";

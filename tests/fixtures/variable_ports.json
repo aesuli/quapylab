@@ -1,0 +1,31 @@
+{
+  "definition": {
+    "inputs": [{"name": "extra", "data_type": "labelled_collection", "required": false}],
+    "variable_inputs": [
+      {
+        "count_property": "datasets",
+        "minimum": 1,
+        "maximum": 3,
+        "default": 1,
+        "ports": [
+          {"name": "train", "data_type": "labelled_collection"},
+          {"name": "test", "data_type": "labelled_collection"}
+        ]
+      },
+      {
+        "count_property": "methods",
+        "minimum": 2,
+        "maximum": 4,
+        "default": 2,
+        "ports": [{"name": "method", "data_type": "quantifier_spec"}]
+      }
+    ]
+  },
+  "cases": [
+    {"config": {}, "ports": [["extra", false], ["train_1", true], ["test_1", true], ["method_1", true], ["method_2", true]]},
+    {"config": {"datasets": 2, "methods": 3}, "ports": [["extra", false], ["train_1", true], ["test_1", true], ["train_2", false], ["test_2", false], ["method_1", true], ["method_2", true], ["method_3", false]]},
+    {"config": {"datasets": 99, "methods": 1}, "ports": [["extra", false], ["train_1", true], ["test_1", true], ["train_2", false], ["test_2", false], ["train_3", false], ["test_3", false], ["method_1", true], ["method_2", true]]},
+    {"config": {"datasets": true, "methods": 2.5}, "ports": [["extra", false], ["train_1", true], ["test_1", true], ["method_1", true], ["method_2", true]]},
+    {"config": {"datasets": "2", "methods": null}, "ports": [["extra", false], ["train_1", true], ["test_1", true], ["method_1", true], ["method_2", true]]}
+  ]
+}

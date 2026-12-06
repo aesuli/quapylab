@@ -60,7 +60,7 @@ def test_the_demo_covers_the_advertised_techniques() -> None:
     assert "text_vectorizer" in texts
     assert {"preprocessing", "protocol_evaluation"} <= tabular
     assert {"model_selection", "apply_preprocessor", "save_model"} <= tuning
-    assert {"comparison", "hdy", "emq"} <= comparing
+    assert {"evaluation_comparison", "hdy", "emq"} <= comparing
 
 
 QUAPY_DATA = Path.home() / "quapy_data"
@@ -128,7 +128,7 @@ def test_the_demo_project_is_created_and_every_workflow_runs(tmp_path: Path) -> 
     assert saved["manifest"]["preprocessors"] == ["preprocessing"]
     # Workflow 4 ranks all four methods on the same samples.
     comparison_nodes = outcomes["4 · Comparing four quantifiers (spambase)"]
-    comparison = next(n for n in comparison_nodes if n["node_type"] == "comparison")
+    comparison = next(n for n in comparison_nodes if n["node_type"] == "evaluation_comparison")
     assert any("Compared and ranked 4 methods" in log["message"] for log in comparison["logs"])
 
     # A second demo does not clash with the first.

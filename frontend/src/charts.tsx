@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 /** Small dependency-free SVG charts. Colours come from a fixed, colour-blind-safe palette. */
-export const SERIES_COLORS = ["#383878", "#009c70", "#e69f00", "#cc79a7", "#56b4e9", "#d55e00"];
+export const SERIES_COLORS = ["#383878", "#009c70", "#e69f00", "#cc79a7", "#56b4e9", "#d55e00", "#7a3b00", "#6a4c93", "#2a9d8f", "#8d99ae", "#b5179e", "#4d4d4d"];
 
 const WIDTH = 460;
 const HEIGHT = 260;
