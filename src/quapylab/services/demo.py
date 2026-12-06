@@ -1,4 +1,4 @@
-"""A ready-made demo project: real QuaPy datasets and four worked example workflows."""
+"""A ready-made demo project: real QuaPy datasets and five worked example workflows."""
 
 from __future__ import annotations
 
@@ -15,10 +15,11 @@ from quapylab.services.projects import ProjectService
 from quapylab.workflow.schemas import WorkflowSpec
 
 DEMO_DESCRIPTION = (
-    "Four worked examples on public QuaPy datasets: sentiment quantification of Harry Potter "
+    "Five worked examples on public QuaPy datasets: sentiment quantification of Harry Potter "
     "reviews (text), breast-cancer data with a sampling protocol (tabular), GridSearchQ model "
-    "selection, and a comparison of four quantifiers. Open a workflow, press Save & run, and "
-    "explore the results in the run panel."
+    "selection, a comparison of four quantifiers on one dataset, and a method comparison "
+    "across two datasets. Open a workflow, press Save & run, and explore the results in the "
+    "run panel."
 )
 
 # The datasets the workflows use: (key, QuaPy source, dataset name, import options).
@@ -199,11 +200,58 @@ def comparison_workflow(versions: dict[str, str]) -> dict[str, Any]:
     return _graph(nodes, edges)
 
 
+def method_comparison_workflow(versions: dict[str, str]) -> dict[str, Any]:
+    """Three quantifiers fitted and scored on two datasets by one Method comparison node."""
+    methods = ("acc", "pacc", "emq")
+    datasets = (("cancer", "wdbc", 0), ("spam", "spambase", 3))
+    nodes = [
+        _node("classifier", "logistic_regression", 1, 1.5, {"max_iter": 1000}),
+        _node(
+            "compare",
+            "method_comparison",
+            4,
+            1.5,
+            {
+                "datasets": len(datasets),
+                "methods": len(methods),
+                "protocol": "app",
+                "sample_size": 100,
+                "n_prevalences": 11,
+                "repeats": 5,
+            },
+        ),
+    ]
+    edges: list[dict[str, str]] = []
+    for number, (name, key, row) in enumerate(datasets, start=1):
+        scaled = f"{name}_scaled"
+        nodes += [
+            _dataset(name, versions, key, row),
+            _node(scaled, "preprocessing", 1, row, {"scaling": "standard"}),
+        ]
+        edges += [
+            _edge(name, "train", scaled, "train"),
+            _edge(name, "test", scaled, "test"),
+            _edge(scaled, "train", "compare", f"train_{number}"),
+            _edge(scaled, "test", "compare", f"test_{number}"),
+        ]
+    for number, method in enumerate(methods, start=1):
+        nodes.append(_node(method, method, 2, number - 0.5))
+        edges += [
+            _edge("classifier", "classifier", method, "classifier"),
+            _edge(method, "quantifier", "compare", f"method_{number}"),
+        ]
+    return _graph(nodes, edges)
+
+
 DEMO_WORKFLOWS = (
     ("1 · Text quantification (Harry Potter reviews)", text_workflow),
     ("2 · Tabular quantification with a sampling protocol (breast cancer)", tabular_workflow),
     ("3 · Model selection with GridSearchQ (spambase)", model_selection_workflow),
     ("4 · Comparing four quantifiers (spambase)", comparison_workflow),
+    (
+        "5 · Comparing methods across datasets (breast cancer and spambase)",
+        method_comparison_workflow,
+    ),
 )
 
 

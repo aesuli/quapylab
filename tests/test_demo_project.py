@@ -56,11 +56,13 @@ def test_the_demo_covers_the_advertised_techniques() -> None:
         title: {node["type"] for node in build(VERSIONS)["nodes"]}
         for title, build in DEMO_WORKFLOWS
     }
-    texts, tabular, tuning, comparing = kinds.values()
+    texts, tabular, tuning, comparing, across = kinds.values()
     assert "text_vectorizer" in texts
     assert {"preprocessing", "protocol_evaluation"} <= tabular
     assert {"model_selection", "apply_preprocessor", "save_model"} <= tuning
     assert {"evaluation_comparison", "hdy", "emq"} <= comparing
+    assert {"method_comparison", "preprocessing", "pacc"} <= across
+    assert "protocol_evaluation" not in across  # the node does the fitting and scoring itself
 
 
 QUAPY_DATA = Path.home() / "quapy_data"
@@ -130,6 +132,11 @@ def test_the_demo_project_is_created_and_every_workflow_runs(tmp_path: Path) -> 
     comparison_nodes = outcomes["4 · Comparing four quantifiers (spambase)"]
     comparison = next(n for n in comparison_nodes if n["node_type"] == "evaluation_comparison")
     assert any("Compared and ranked 4 methods" in log["message"] for log in comparison["logs"])
+
+    # Workflow 5 fits three methods on each of two datasets inside a single node.
+    across_nodes = outcomes["5 · Comparing methods across datasets (breast cancer and spambase)"]
+    across = next(n for n in across_nodes if n["node_type"] == "method_comparison")
+    assert any("Compared 3 methods on 2 datasets" in log["message"] for log in across["logs"])
 
     # A second demo does not clash with the first.
     again = client.post(f"/api/v1/groups/{group_id}/projects/demo").get_json()
