@@ -14,7 +14,7 @@ export type Property = {
   "x-show-when"?: Record<string, unknown[]>;
   "x-default-by"?: { field: string; values: Record<string, unknown> };
 };
-export type Port = { name: string; data_type: string; required: boolean };
+export type Port = { name: string; data_type: string; required: boolean; label?: string };
 export type Definition = {
   type: string;
   version: number;
@@ -155,6 +155,8 @@ export type ComparisonBlock = {
     samples?: { true_prevalence: number[]; estimated_prevalence: number[]; metrics?: Record<string, number> }[];
   }[];
   rankings: Record<string, { rank: number; method_id: string; value: number }[]>;
+  /** Methods left out of this dataset (the node's "skip" mode), with the reason. */
+  failures?: { method_id: string; reason: string }[];
 };
 /** Across-dataset roll-up: metric -> dataset -> method -> value, and the average rank of each method. */
 export type ComparisonSummary = {

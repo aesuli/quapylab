@@ -122,6 +122,7 @@ def test_node_types_are_published_by_the_server() -> None:
         "hdy",
         "load_model",
         "logistic_regression",
+        "method_comparison",
         "model_selection",
         "npp",
         "pacc",

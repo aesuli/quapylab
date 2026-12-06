@@ -10,6 +10,7 @@ import html
 import json
 import math
 import pickle
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -67,6 +68,7 @@ class RuntimeNodeExecutor:
             ("protocol_evaluation", 1): self._protocol_evaluation,
             ("report", 1): self._report,
             ("evaluation_comparison", 1): self._comparison,
+            ("method_comparison", 1): self._method_comparison,
             ("model_selection", 1): self._model_selection,
             ("fit_quantifier", 1): self._fit_quantifier_specification,
             **{
@@ -771,12 +773,7 @@ class RuntimeNodeExecutor:
 
     def _comparison(self, session: Session, run: Run, node: NodeRun) -> None:
         evaluations: list[tuple[str, dict[str, Any]]] = []
-        bindings = node.resolved_config.get("__inputs")
-        ports = sorted(
-            (name for name in bindings if name.startswith("evaluation_")),
-            key=lambda name: int(name.removeprefix("evaluation_") or 0),
-        ) if isinstance(bindings, dict) else []
-        for port in ports:
+        for port in _indexed_ports(node, "evaluation"):
             artifact = _optional_input_artifact(session, run, node, port)
             if artifact is None:
                 continue
@@ -790,9 +787,112 @@ class RuntimeNodeExecutor:
                 raise RuntimeError(f"Comparison input {port!r} is malformed.")
             source = _input_source_node(session, run, node, port)
             evaluations.append((source.node_id, evaluation))
-        comparison = _comparison_document(
-            [_comparison_block(_EVALUATIONS_DATASET_ID, evaluations)]
+        comparison = _comparison_document([_comparison_block(_EVALUATIONS_DATASET_ID, evaluations)])
+        self._store_comparison(session, run, node, comparison)
+        _log(
+            node,
+            "comparison.completed",
+            f"Compared and ranked {len(evaluations)} methods on paired samples.",
         )
+
+    def _method_comparison(self, session: Session, run: Run, node: NodeRun) -> None:
+        """Fit every method on every dataset's train data and score all of them on shared samples.
+
+        Within a dataset all methods see the very same protocol samples (same test collection,
+        same seed), so the per-dataset blocks are paired exactly like an Evaluation comparison.
+        """
+        config = _config(node)
+        kind = config.get("protocol", "app")
+        if kind not in {"app", "npp"}:
+            raise ValueError("Method comparison protocol must be 'app' or 'npp'.")
+        on_error = config.get("on_error", "fail")
+        if on_error not in {"fail", "skip"}:
+            raise ValueError("Method comparison on_error must be 'fail' or 'skip'.")
+        wanted = ("sample_size", "repeats", "n_prevalences") if kind == "app" else (
+            "sample_size",
+            "repeats",
+        )
+        protocol_config = _protocol_config(
+            kind, {key: config[key] for key in wanted if key in config}, run.seed
+        )
+        sample_size = _project_sample_size(run)
+
+        methods: list[tuple[str, dict[str, Any]]] = []
+        for port in _indexed_ports(node, "method"):
+            specification = self._quantifier_spec_input(session, run, node, port)
+            methods.append((_input_source_node(session, run, node, port).node_id, specification))
+        train_ports = _indexed_ports(node, "train")
+        if not train_ports or len(methods) < 2:
+            raise ValueError("Method comparison needs at least one dataset and two methods.")
+
+        blocks: list[dict[str, Any]] = []
+        skipped = 0
+        for train_port in train_ports:
+            test_port = train_port.replace("train_", "test_", 1)
+            dataset_id = _input_source_node(session, run, node, train_port).node_id
+            training = self._collection_input(session, run, node, train_port)
+            test = self._collection_input(session, run, node, test_port)
+            classes = [str(value) for value in test.classes_]
+            evaluations: list[tuple[str, dict[str, Any]]] = []
+            failures: list[dict[str, str]] = []
+            for method_id, specification in methods:
+                method = specification["method"]
+                try:
+                    quantifier = _new_quantifier(
+                        method,
+                        _classifier_from_spec(specification["classifier"]),
+                        specification["options"],
+                    )
+                    _fit_quantifier(quantifier, training, method)
+                    protocol = _build_protocol(
+                        kind, protocol_config, test, default_sample_size=sample_size
+                    )
+                    evaluation = _protocol_evaluation_result(
+                        protocol_kind=kind,
+                        quantifier_method=method,
+                        classes=classes,
+                        samples=_score_protocol(quantifier, protocol),
+                    )
+                except Exception as error:
+                    reason = str(error) or type(error).__name__
+                    if on_error == "fail":
+                        raise RuntimeError(
+                            f"{method_id} failed on dataset {dataset_id}: {reason}"
+                        ) from error
+                    failures.append({"method_id": method_id, "reason": reason})
+                    skipped += 1
+                    _log(
+                        node,
+                        "method_comparison.skipped",
+                        f"Skipped {method_id} on {dataset_id}: {reason}",
+                    )
+                    continue
+                evaluations.append((method_id, evaluation))
+                _log(
+                    node,
+                    "method_comparison.evaluated",
+                    f"Evaluated {method_id} on {dataset_id}: "
+                    f"MAE {evaluation['metrics']['mae']:.6g}.",
+                )
+            if not evaluations:
+                raise RuntimeError(f"No method could be evaluated on dataset {dataset_id}.")
+            blocks.append(
+                _comparison_block(
+                    dataset_id, evaluations, failures=failures, minimum_methods=1
+                )
+            )
+        self._store_comparison(session, run, node, _comparison_document(blocks))
+        _log(
+            node,
+            "comparison.completed",
+            f"Compared {len(methods)} methods on {len(blocks)} dataset"
+            f"{'s' if len(blocks) != 1 else ''}"
+            + (f" ({skipped} skipped)." if skipped else "."),
+        )
+
+    def _store_comparison(
+        self, session: Session, run: Run, node: NodeRun, comparison: dict[str, Any]
+    ) -> None:
         comparison_artifact = self._artifacts.create(
             session,
             group_id=_run_group_id(session, run),
@@ -814,11 +914,6 @@ class RuntimeNodeExecutor:
             serialization={"format": "html", "schema_version": 1},
         )
         node.output_artifact_ids = [comparison_artifact.id, report_artifact.id]
-        _log(
-            node,
-            "comparison.completed",
-            f"Compared and ranked {len(evaluations)} methods on paired samples.",
-        )
 
     def _model_selection(self, session: Session, run: Run, node: NodeRun) -> None:
         training = self._collection_input(session, run, node, "train")
@@ -966,8 +1061,10 @@ class RuntimeNodeExecutor:
             raise RuntimeError("Classifier specification is malformed.")
         return result
 
-    def _quantifier_spec_input(self, session: Session, run: Run, node: NodeRun) -> dict[str, Any]:
-        artifact = _input_artifact(session, run, node, "quantifier")
+    def _quantifier_spec_input(
+        self, session: Session, run: Run, node: NodeRun, port: str = "quantifier"
+    ) -> dict[str, Any]:
+        artifact = _input_artifact(session, run, node, port)
         if (
             artifact.kind != "quantifier-spec"
             or artifact.media_type != _QUANTIFIER_SPEC_MEDIA_TYPE
@@ -1304,6 +1401,22 @@ def _protocol_config(kind: str, config: dict[str, Any], run_seed: int) -> dict[s
     return resolved
 
 
+def _project_sample_size(run: Run) -> int | None:
+    quapy_environment = run.environment.get("quapy_environment", {})
+    return quapy_environment.get("SAMPLE_SIZE") if isinstance(quapy_environment, dict) else None
+
+
+def _indexed_ports(node: NodeRun, prefix: str) -> list[str]:
+    """Bound ports ``<prefix>_<n>`` of a repeating group, in numeric order."""
+    bindings = node.resolved_config.get("__inputs")
+    if not isinstance(bindings, dict):
+        return []
+    return sorted(
+        (name for name in bindings if re.fullmatch(rf"{re.escape(prefix)}_\d+", name)),
+        key=lambda name: int(name.rsplit("_", 1)[1]),
+    )
+
+
 def _build_protocol(
     kind: str,
     config: dict[str, Any],
@@ -1436,11 +1549,9 @@ def _load_protocol(
     kind, config = specification.get("kind"), specification.get("config")
     if kind not in {"app", "npp"} or not isinstance(config, dict):
         raise RuntimeError("Protocol specification is malformed.")
-    quapy_environment = run.environment.get("quapy_environment", {})
-    project_sample_size = (
-        quapy_environment.get("SAMPLE_SIZE") if isinstance(quapy_environment, dict) else None
+    protocol = _build_protocol(
+        kind, config, collection, default_sample_size=_project_sample_size(run)
     )
-    protocol = _build_protocol(kind, config, collection, default_sample_size=project_sample_size)
     return protocol, original_classes
 
 
@@ -2077,9 +2188,15 @@ _EVALUATIONS_DATASET_ID = "evaluations"
 def _comparison_block(
     dataset_id: str,
     evaluations: list[tuple[str, dict[str, Any]]],
+    *,
+    failures: list[dict[str, str]] | None = None,
+    minimum_methods: int = 2,
 ) -> dict[str, Any]:
-    """Rank methods on one dataset; their evaluations must share the very same samples."""
-    if len(evaluations) < 2:
+    """Rank methods on one dataset; their evaluations must share the very same samples.
+
+    ``failures`` lists the methods that could not be evaluated on this dataset, with a reason.
+    """
+    if len(evaluations) < minimum_methods:
         raise ValueError("A comparison requires at least two evaluation results.")
     reference_id, reference = evaluations[0]
     if reference.get("schema_version") != 2 or not isinstance(reference.get("samples"), list):
@@ -2143,6 +2260,7 @@ def _comparison_block(
         "metric_names": metric_names,
         "rankings": rankings,
         "methods": methods,
+        "failures": failures or [],
     }
 
 
@@ -2275,10 +2393,17 @@ def _comparison_block_html(block: dict[str, Any], *, titled: bool) -> str:
         if titled
         else ""
     )
+    skipped = "".join(
+        f"<li><code>{html.escape(failure['method_id'])}</code>: "
+        f"{html.escape(failure['reason'])}</li>"
+        for failure in block.get("failures", [])
+    )
+    skipped_html = f"<h3>Not evaluated</h3><ul>{skipped}</ul>" if skipped else ""
     return (
         f"{heading}<h2>Method ranking</h2>"
         f"<table><thead><tr><th>MAE rank</th><th>Node</th><th>Method</th>{headers}</tr>"
-        f"</thead><tbody>{ranking_rows}</tbody></table>{_binary_comparison_plots(block)}"
+        f"</thead><tbody>{ranking_rows}</tbody></table>{skipped_html}"
+        f"{_binary_comparison_plots(block)}"
     )
 
 

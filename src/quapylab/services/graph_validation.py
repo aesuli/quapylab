@@ -212,10 +212,13 @@ _TRANSFORMS: dict[str, tuple[str | None, str | None, str]] = {
     "categorical_encoder": ("train", MIXED, NUMERIC),
     "preprocessing": ("train", NUMERIC, NUMERIC),
 }
+# node type -> port names that must carry numeric features; a name also covers the indexed ports
+# of a repeating group (``train`` covers ``train_1``, ``train_2``, ...).
 _NUMERIC_CONSUMERS = {
-    "fit_quantifier": "train",
-    "model_selection": "train",
-    "evaluation": "test",
+    "fit_quantifier": ("train",),
+    "model_selection": ("train",),
+    "evaluation": ("test",),
+    "method_comparison": ("train", "test"),
 }
 _LABEL_CONSUMERS = {
     "split": ("dataset",),
@@ -225,6 +228,7 @@ _LABEL_CONSUMERS = {
     "fit_quantifier": ("train",),
     "model_selection": ("train",),
     "evaluation": ("test",),
+    "method_comparison": ("train", "test"),
     "app": ("collection",),
     "npp": ("collection",),
 }
@@ -285,6 +289,15 @@ def check_representations(
     # Nodes whose collections carry no labels (a dataset imported without a label column).
     unlabelled: set[str] = set()
 
+    def ports_of(node_id: str, base: str) -> list[str]:
+        """The connected ports named ``base`` or ``base_<n>`` (a repeating group) on a node."""
+        return sorted(
+            port
+            for (target, port) in incoming
+            if target == node_id
+            and (port == base or (port.startswith(f"{base}_") and port[len(base) + 1 :].isdigit()))
+        )
+
     def upstream_unlabelled(node_id: str, port: str) -> bool:
         edge = incoming.get((node_id, port))
         return edge is not None and edge.source in unlabelled
@@ -295,7 +308,11 @@ def check_representations(
 
     for node_id in compilation.topological_order:
         node = nodes[node_id]
-        for label_port in _LABEL_CONSUMERS.get(node.type, ()):
+        for label_port in (
+            port
+            for base in _LABEL_CONSUMERS.get(node.type, ())
+            for port in ports_of(node_id, base)
+        ):
             if upstream_unlabelled(node_id, label_port):
                 title = node.type.replace("_", " ").capitalize()
                 problems.append(
@@ -347,11 +364,15 @@ def check_representations(
                 need = "needs numeric features"
                 problems.append(_problem(node_id, node.type, "collection", actual, need))
         elif node.type in _NUMERIC_CONSUMERS:
-            port = _NUMERIC_CONSUMERS[node.type]
-            actual = upstream(node_id, port)
-            if actual in _ADVICE:
-                need = "needs numeric features"
-                problems.append(_problem(node_id, node.type, port, actual, need))
+            for port in (
+                found
+                for base in _NUMERIC_CONSUMERS[node.type]
+                for found in ports_of(node_id, base)
+            ):
+                actual = upstream(node_id, port)
+                if actual in _ADVICE:
+                    need = "needs numeric features"
+                    problems.append(_problem(node_id, node.type, port, actual, need))
         else:
             produced[node_id] = None
     if problems:

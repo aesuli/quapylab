@@ -20,7 +20,7 @@ export function LabNode({ id, data }: NodeProps<Node<Data>>) {
           <div className="lab-node__port lab-node__port--input" key={port.name}>
             <Handle type="target" position={Position.Left} id={port.name} className={`port ${portClass(port.data_type)}`} style={{ top: "50%", left: -6 }} />
             <span>
-              {port.name}
+              {port.label ?? port.name}
               <b>{port.data_type}</b>
             </span>
           </div>

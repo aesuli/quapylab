@@ -39,6 +39,15 @@ function ComparisonBlockView({ block }: { block: ComparisonBlock }) {
           </tbody>
         </table>
       </div>
+      {block.failures?.length ? (
+        <ul className="comparison-failures" aria-label="Methods not evaluated">
+          {block.failures.map((failure) => (
+            <li key={failure.method_id}>
+              <strong>{failure.method_id}</strong> was not evaluated: {failure.reason}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <ComparisonCharts comparison={block} />
     </>
   );

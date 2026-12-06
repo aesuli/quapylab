@@ -80,6 +80,20 @@ describe("result viewer", () => {
     expect(screen.getByText("0.300000")).toBeTruthy();
   });
 
+  it("says which methods were left out of a dataset and why", () => {
+    const block = {
+      dataset_id: "s2",
+      protocol: "app",
+      paired_sample_ids: ["s1"],
+      metric_names: ["mae"],
+      methods: [{ method_id: "acc", quantifier: "acc", metrics: { mae: 0.1 } }],
+      rankings: { mae: [{ rank: 1, method_id: "acc", value: 0.1 }] },
+      failures: [{ method_id: "hdy", reason: "HDy works only on binary problems" }],
+    };
+    render(<ComparisonPanel close={() => {}} comparison={{ schema_version: 2, datasets: [block], summary: { method_ids: ["acc"], metric_names: ["mae"], values: {}, average_ranks: {} } }} />);
+    expect(screen.getByLabelText("Methods not evaluated").textContent).toContain("HDy works only on binary problems");
+  });
+
   it("computes box statistics", () => {
     expect(boxStats([1, 2, 3, 4, 5])).toEqual({ min: 1, q1: 2, median: 3, q3: 4, max: 5 });
   });

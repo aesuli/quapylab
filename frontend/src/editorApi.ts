@@ -20,13 +20,15 @@ export const portClass = (type: string) => `port-${type.replaceAll("_", "-")}`;
 export const numericProperty = (property: Property) => property.type === "integer" || property.type === "number" || (Array.isArray(property.type) && (property.type.includes("integer") || property.type.includes("number")));
 export const visibleProperty = (definition: Definition, name: string, config: Record<string, unknown>) => {
   const condition = definition.config_schema.properties?.[name]?.["x-show-when"];
-  if (condition && !Object.entries(condition).every(([field, choices]) => choices.includes(config[field]))) return false;
+  // A setting left untouched counts as its default, so "protocol: app" applies before anyone picks it.
+  const current = (field: string) => (Object.prototype.hasOwnProperty.call(config, field) ? config[field] : definition.config_schema.properties?.[field]?.default);
+  if (condition && !Object.entries(condition).every(([field, choices]) => choices.includes(current(field)))) return false;
   return true;
 };
 export const propertyValue = (property: Property, config: Record<string, unknown>, name: string) => {
   if (Object.prototype.hasOwnProperty.call(config, name)) return config[name];
   const dynamic = property["x-default-by"];
-  if (dynamic) return dynamic.values[String(config[dynamic.field] ?? "acc")];
+  if (dynamic) return dynamic.values[String(config[dynamic.field] ?? Object.keys(dynamic.values)[0])];
   return property.default;
 };
 /** Input ports for a node's settings; mirrors NodeDefinition.inputs_for on the server (see the parity test). */
@@ -38,7 +40,10 @@ export const inputsFor = (definition: Definition | undefined, config: Record<str
     const raw = config[group.count_property];
     const count = Math.max(group.minimum, Math.min(group.maximum, typeof raw === "number" && Number.isInteger(raw) ? raw : group.default));
     for (let index = 1; index <= count; index += 1) {
-      for (const template of group.ports) ports.push({ name: `${template.name}_${index}`, data_type: template.data_type, required: index <= group.minimum });
+      for (const template of group.ports) {
+        // A group of one reads as plain "train"; the port name stays train_1 so edges survive growing it.
+        ports.push({ name: `${template.name}_${index}`, data_type: template.data_type, required: index <= group.minimum, ...(count === 1 ? { label: template.name } : {}) });
+      }
     }
   }
   return ports;
@@ -70,6 +75,7 @@ export const paletteNodeOrder = [
   "model_selection",
   "evaluation",
   "protocol_evaluation",
+  "method_comparison",
   "report",
   "evaluation_comparison",
   "predict_prevalence",

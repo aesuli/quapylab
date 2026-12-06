@@ -600,6 +600,7 @@ label { color: var(--text-2); }
 .node-state--failed { color: var(--danger); background: var(--danger-soft); }
 
 .comparison-panel { max-height: 360px; background: var(--surface); }
+.comparison-failures { margin: 10px 0 0; padding-left: 18px; color: var(--text-2); font-size: 12px; }
 .comparison-table-wrap { overflow: auto; margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius); }
 .comparison-table-wrap table { width: 100%; border-collapse: collapse; background: var(--surface); font-size: 12px; font-variant-numeric: tabular-nums; }
 .comparison-table-wrap th, .comparison-table-wrap td { padding: 7px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }

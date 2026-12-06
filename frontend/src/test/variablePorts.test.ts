@@ -16,6 +16,13 @@ const definition = {
 } as unknown as Definition;
 
 describe("inputsFor", () => {
+  it("labels a group of one without its index but keeps the stable port name", () => {
+    const single = inputsFor(definition, { methods: 3 });
+    expect(single.filter((port) => port.name.startsWith("train")).map((port) => [port.name, port.label])).toEqual([["train_1", "train"]]);
+    expect(single.filter((port) => port.name.startsWith("method")).map((port) => port.label)).toEqual([undefined, undefined, undefined]);
+    expect(inputsFor(definition, { datasets: 2 }).filter((port) => port.name.startsWith("train")).map((port) => port.label)).toEqual([undefined, undefined]);
+  });
+
   it.each(fixture.cases)("matches the server for $config", ({ config, ports }) => {
     expect(inputsFor(definition, config).map((port) => [port.name, port.required])).toEqual(ports);
   });

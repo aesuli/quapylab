@@ -595,6 +595,96 @@ def default_registry() -> NodeRegistry:
                 inputs=(PortDefinition("evaluation", "evaluation_report"),),
             ),
             NodeDefinition(
+                "method_comparison",
+                1,
+                "Method comparison",
+                "evaluation",
+                config_schema={
+                    "type": "object",
+                    "properties": {
+                        "datasets": {
+                            "type": "integer",
+                            "title": "Datasets",
+                            "description": (
+                                "Number of train/test pairs. Methods are fitted on each train "
+                                "collection and scored on samples drawn from its test collection."
+                            ),
+                            "minimum": 1,
+                            "maximum": 10,
+                            "default": 1,
+                        },
+                        "methods": {
+                            "type": "integer",
+                            "title": "Methods to compare",
+                            "description": "Number of unfitted quantifier inputs (2 to 12).",
+                            "minimum": 2,
+                            "maximum": 12,
+                            "default": 2,
+                        },
+                        "protocol": {
+                            "type": "string",
+                            "title": "Sampling protocol",
+                            "enum": ["app", "npp"],
+                            "default": "app",
+                        },
+                        "sample_size": {
+                            "type": ["integer", "null"],
+                            "minimum": 1,
+                            "default": None,
+                            "description": "Empty uses the entire test collection size.",
+                        },
+                        "n_prevalences": {
+                            "type": "integer",
+                            "minimum": 2,
+                            "default": 21,
+                            "x-show-when": {"protocol": ["app"]},
+                        },
+                        "repeats": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "default": 10,
+                            "x-default-by": {
+                                "field": "protocol",
+                                "values": {"app": 10, "npp": 100},
+                            },
+                        },
+                        "on_error": {
+                            "type": "string",
+                            "title": "When a method fails on a dataset",
+                            "enum": ["fail", "skip"],
+                            "default": "fail",
+                            "description": (
+                                "Fail stops the run. Skip leaves that method out of the dataset "
+                                "and records the reason."
+                            ),
+                        },
+                    },
+                    "additionalProperties": False,
+                },
+                capabilities={
+                    "paired_samples": True,
+                    "variable_inputs": [
+                        {
+                            "count_property": "datasets",
+                            "minimum": 1,
+                            "maximum": 10,
+                            "default": 1,
+                            "ports": [
+                                {"name": "train", "data_type": labelled},
+                                {"name": "test", "data_type": labelled},
+                            ],
+                        },
+                        {
+                            "count_property": "methods",
+                            "minimum": 2,
+                            "maximum": 12,
+                            "default": 2,
+                            "ports": [{"name": "method", "data_type": "quantifier_spec"}],
+                        },
+                    ],
+                },
+            ),
+            NodeDefinition(
                 "evaluation_comparison",
                 1,
                 "Evaluation comparison",
