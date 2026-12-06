@@ -10,6 +10,7 @@ import { datasetFacts, DatasetSummary } from "./DatasetViews";
 import { Inspector } from "./Inspector";
 import { ModelLibrary } from "./ModelLibrary";
 import { LabNode } from "./LabNode";
+import { layeredLayout } from "./graphLayout";
 import { ComparisonPanel, RunPanel } from "./RunPanels";
 import { ResultPanel } from "./ResultViewer";
 import type { ViewerContent } from "./ResultViewer";
@@ -470,15 +471,12 @@ export function WorkflowEditor({ projectId, editable, session }: { projectId: st
   }
   function autoLayout() {
     remember();
-    setNodes((current) =>
-      current.map((node, index) => ({
-        ...node,
-        position: {
-          x: 80 + (index % 3) * 300,
-          y: 80 + Math.floor(index / 3) * 220,
-        },
-      })),
+    const positions = layeredLayout(
+      nodes.map((node) => ({ id: node.id, width: node.measured?.width, height: node.measured?.height })),
+      edges,
     );
+    setNodes((current) => current.map((node) => ({ ...node, position: positions.get(node.id) ?? node.position })));
+    window.setTimeout(() => void canvas.current?.fitView({ maxZoom: 1, padding: 0.2 }), 50);
   }
   function graphFromEditor(): Graph {
     return {
